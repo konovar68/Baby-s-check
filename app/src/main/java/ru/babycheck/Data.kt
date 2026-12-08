@@ -14,7 +14,12 @@ data class Event(@PrimaryKey val id: String = UUID.randomUUID().toString(), val 
 interface EventDao {
     @Query("SELECT * FROM events ORDER BY start DESC") fun observe(): Flow<List<Event>>
     @Query("SELECT * FROM events ORDER BY start DESC") suspend fun all(): List<Event>
+    @Query("SELECT * FROM events WHERE kind = 'Сон' AND end <= :now ORDER BY end DESC, start DESC LIMIT 1")
+    suspend fun latestSleep(now: Long): Event?
+    @Query("SELECT * FROM events WHERE kind IN ('Грудное кормление', 'Смесь', 'Прикорм') AND COALESCE(end, start) <= :now ORDER BY start DESC, updated DESC LIMIT 1")
+    suspend fun latestFeeding(now: Long): Event?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(event: Event)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun putTimer(event: Event)
     @Query("DELETE FROM events WHERE id = :id") suspend fun delete(id: String)
 }
 @Database(entities = [Event::class], version = 1, exportSchema = false)
@@ -38,8 +43,9 @@ object TransferJson {
             put("detail", e.detail); put("value", e.value ?: JSONObject.NULL); put("note", e.note); put("updated", e.updated)
         }) } })
     }.toString(2)
-    fun decode(text: String): Transfer {
-        val root = JSONObject(text)
+    fun decode(text: String): Transfer = decode(JSONObject(text))
+
+    internal fun decode(root: JSONObject): Transfer {
         require(root.getString("format") == "baby-check" && root.getInt("version") == 1) { "Неподдерживаемый формат файла" }
         val p = root.getJSONObject("profile")
         val profile = Profile(p.getString("name"), p.getString("birthday"))

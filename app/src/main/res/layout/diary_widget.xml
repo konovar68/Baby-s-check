@@ -1,0 +1,100 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="10dp">
+
+    <LinearLayout
+        android:id="@+id/widget_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_title"
+                style="@style/DiaryWidgetTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1" />
+
+            <Chronometer
+                android:id="@+id/widget_clock"
+                style="@style/DiaryWidgetDetail"
+                android:layout_width="wrap_content"
+                android:layout_marginTop="0dp"
+                android:layout_marginStart="6dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/widget_detail" style="@style/DiaryWidgetDetail" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_action"
+        style="@style/DiaryWidgetButton"
+        android:layout_marginTop="6dp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/widget_breast_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_left"
+            style="@style/DiaryWidgetButton"
+            android:layout_width="0dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:text="@string/widget_left" />
+
+        <TextView
+            android:id="@+id/widget_right"
+            style="@style/DiaryWidgetButton"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/widget_right" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_manual_feedings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_formula"
+            style="@style/DiaryWidgetButton"
+            android:layout_width="0dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:text="@string/widget_formula" />
+
+        <TextView
+            android:id="@+id/widget_solids"
+            style="@style/DiaryWidgetButton"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/widget_solids" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_manual_sleep"
+        style="@style/DiaryWidgetButton"
+        android:layout_marginTop="4dp"
+        android:text="@string/widget_manual_sleep"
+        android:visibility="gone" />
+</LinearLayout>
