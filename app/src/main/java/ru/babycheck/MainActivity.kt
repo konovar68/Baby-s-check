@@ -6,11 +6,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.horizontalScroll
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -46,20 +48,23 @@ internal fun diaryDuration(ms: Long): String {
     return if (minutes < 60) "$minutes мин" else "${minutes / 60} ч ${minutes % 60} мин"
 }
 
-private enum class DiaryScreen(val label: String) {
-    TODAY("Сегодня"), DIARY("Дневник"), CHARTS("Графики"), FOOD("Прикорм"), ADVICE("Советы"), DATA("Данные")
-}
-
 class MainActivity : ComponentActivity() {
     private var widgetRequest by mutableStateOf<WidgetRequest?>(null)
     private val transferDraft by viewModels<TransferDraft>()
+    private val medicalDraft by viewModels<MedicalDraft>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) readWidgetRequest(intent)
+        val lightBars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = lightBars, navigationBarStyle = lightBars)
+        diaryReminders.restoreAlarms()
+        lifecycleScope.launch { diaryReminders.refreshWakeAlarm() }
+        if (savedInstanceState == null) readOpenRequest(intent)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF426B62), secondaryContainer = Color(0xFFE3EFE9), background = Color(0xFFFAFAF6))) {
-                Surface(Modifier.fillMaxSize()) { Diary(diaryStore, transferDraft, widgetRequest) { widgetRequest = null } }
+            BabyDiaryTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Diary(diaryStore, transferDraft, medicalDraft, widgetRequest) { widgetRequest = null }
+                }
             }
         }
     }
@@ -67,21 +72,35 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        readWidgetRequest(intent)
+        readOpenRequest(intent)
     }
 
-    private fun readWidgetRequest(intent: Intent) {
-        if (intent.action != WIDGET_OPEN_ACTION) return
-        val kind = intent.getStringExtra(WIDGET_KIND_EXTRA)?.takeIf { it in listOf(SLEEP, FORMULA, SOLIDS) }
-        widgetRequest = WidgetRequest(kind)
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { plannerNotifications.refresh() }
+    }
+
+    private fun readOpenRequest(intent: Intent) {
+        when (intent.action) {
+            WIDGET_OPEN_ACTION -> {
+                val kind = intent.getStringExtra(WIDGET_KIND_EXTRA)?.takeIf { it in listOf(SLEEP, FORMULA, SOLIDS) }
+                widgetRequest = WidgetRequest(kind)
+            }
+            PLANNER_OPEN_ACTION -> {
+                val day = intent.getStringExtra(PLANNER_DAY_EXTRA)?.let {
+                    runCatching { LocalDate.parse(it) }.getOrNull()
+                }?.takeIf { it.year in 1..9999 }
+                if (day != null) widgetRequest = WidgetRequest(null, day.toString())
+            }
+        }
     }
 }
 
-private class WidgetRequest(val kind: String?)
+private class WidgetRequest(val kind: String?, val plannerDay: String? = null)
 
 @android.annotation.SuppressLint("ApplySharedPref")
 @Composable
-private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: WidgetRequest?, clearWidgetRequest: () -> Unit) {
+private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: MedicalDraft, widgetRequest: WidgetRequest?, clearWidgetRequest: () -> Unit) {
     val context = LocalContext.current
     val db = store.db
     val prefs = store.prefs
@@ -89,14 +108,30 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
     val eventFlow = remember(db) { db.events().observe() }
     val loadedEvents by eventFlow.collectAsState(initial = null)
     val all = loadedEvents.orEmpty()
+    val careFlow = remember(db) { db.care().observe() }
+    val loadedCare by careFlow.collectAsState(initial = null)
+    val careItems = loadedCare.orEmpty()
+    val medicineFlow = remember(db) { db.medicines().observe() }
+    val loadedMedicines by medicineFlow.collectAsState(initial = null)
+    val medicines = loadedMedicines.orEmpty()
+    val medicalFlow = remember(db) { db.medical().observe() }
+    val loadedMedical by medicalFlow.collectAsState(initial = null)
+    val medicalRecords = loadedMedical.orEmpty()
     val scope = rememberCoroutineScope()
     var day by rememberSaveable { mutableStateOf(LocalDate.now()) }
     var tab by rememberSaveable { mutableStateOf(DiaryScreen.TODAY) }
+    var openPlannerDay by rememberSaveable { mutableStateOf<String?>(null) }
     var diaryKind by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHistorySearch by rememberSaveable { mutableStateOf(false) }
+    var showStoolCalendar by rememberSaveable { mutableStateOf(false) }
     var showFeedingTypes by rememberSaveable { mutableStateOf(false) }
+    var showReminders by rememberSaveable { mutableStateOf(false) }
+    var showReportPeriod by rememberSaveable { mutableStateOf(false) }
+    var pendingReport by rememberSaveable { mutableStateOf<ReportPeriod?>(null) }
     var quickTimedKind by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Event?>(null) }
     var editorKind by remember { mutableStateOf(SLEEP) }
+    var editorDetail by remember { mutableStateOf("") }
     var editorDay by remember { mutableStateOf(day) }
     var editorVersion by remember { mutableIntStateOf(0) }
     var showEditor by remember { mutableStateOf(false) }
@@ -110,14 +145,21 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val today by remember { derivedStateOf { diaryDate(now).toLocalDate() } }
     val activeTimer by store.timer.collectAsState()
+    val reminderSettings by context.diaryReminders.settings.collectAsState()
     var timerKind by remember { mutableStateOf(prefs.getString("timerKind", SLEEP) ?: SLEEP) }
     var timerSide by remember { mutableStateOf(prefs.getString("timerSide", LEFT) ?: LEFT) }
     var error by remember { mutableStateOf<String?>(null) }
     fun notify(message: String) { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
-    fun openNewEvent(kind: String, onDay: LocalDate) {
+    fun openNewEvent(kind: String, onDay: LocalDate, detail: String = "") {
         editor = null
         editorKind = kind
+        editorDetail = detail
         editorDay = onDay
+        editorVersion++
+        showEditor = true
+    }
+    fun editEvent(event: Event) {
+        editor = event
         editorVersion++
         showEditor = true
     }
@@ -130,7 +172,10 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
     }
     LaunchedEffect(widgetRequest) {
         if (widgetRequest != null) {
-            tab = DiaryScreen.TODAY
+            openPlannerDay = widgetRequest.plannerDay
+            tab = if (widgetRequest.plannerDay == null) DiaryScreen.TODAY else DiaryScreen.PLANS
+            showReminders = false
+            showStoolCalendar = false
             widgetRequest.kind?.let { openNewEvent(it, LocalDate.now()) }
             clearWidgetRequest()
         }
@@ -159,6 +204,35 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), ::saveExport)
     val csvExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), ::saveExport)
+    val pdfExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val period = pendingReport
+        pendingReport = null
+        if (uri != null && period != null) {
+            val savedProfile = profile
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val report = diaryReport(db.events().all(), savedProfile, period)
+                        val temporary = File.createTempFile("diary-report-", ".pdf", context.cacheDir)
+                        try {
+                            temporary.outputStream().use { writeReportPdf(report, it) }
+                            val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("Не удалось открыть файл")
+                            output.use { destination -> temporary.inputStream().use { it.copyTo(destination) } }
+                        } finally {
+                            temporary.delete()
+                        }
+                    }
+                    notify("PDF-отчёт сохранён")
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    error = "Не удалось сохранить PDF: ${e.localizedMessage}"
+                } finally { busy = false }
+            }
+        } else if (uri != null) {
+            error = "Создание PDF прервано. Выберите период заново."
+        }
+    }
     fun showRestorePreview(transfer: Transfer) {
         update = false
         restoreProfile = false
@@ -195,9 +269,14 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
         scope.launch {
             try {
                 draft.pendingExport = withContext(Dispatchers.IO) {
-                    val events = db.events().all()
-                    val selected = if (onlyDay) events.filter { diaryDate(it.start).toLocalDate() == selectedDay } else events
-                    if (csv) TransferCsv.encode(selected, savedProfile) else TransferJson.encode(selected, savedProfile)
+                    db.withTransaction {
+                        val events = db.events().all()
+                        val selected = if (onlyDay) events.filter { diaryDate(it.start).toLocalDate() == selectedDay } else events
+                        if (csv) TransferCsv.encode(selected, savedProfile)
+                        else if (onlyDay) TransferJson.encode(selected, savedProfile)
+                        else TransferJson.encode(selected, savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup())
+                            .also { require(it.toByteArray(Charsets.UTF_8).size <= JSON_LIMIT) { "Копия превышает 20 МБ" } }
+                    }
                 }
                 val name = "baby-check-${if (onlyDay) selectedDay.toString() else "all"}"
                 if (csv) csvExporter.launch("$name.csv") else exporter.launch("$name.json")
@@ -227,28 +306,68 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
             selectKind = { timerKind = it }, selectSide = { timerSide = it },
             start = { startDiaryTimer(timerKind, timerSide) }, finish = ::finishDiaryTimer)
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) {
-                Text("Дневник малыша", style = MaterialTheme.typography.headlineSmall)
-                Text(profile.name + if (profile.birthday.isNotBlank()) " · ${java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(profile.birthday), today)} дн." else "", style = MaterialTheme.typography.bodyMedium)
-            }
-            TextButton(onClick = { showProfile = true }, enabled = !busy) { Text("Профиль") }
+    val profileAge = remember(profile.birthday, today) {
+        profile.birthday.takeIf(String::isNotBlank)?.let {
+            val age = Period.between(LocalDate.parse(it), today)
+            buildList {
+                if (age.years > 0) add("${age.years} г.")
+                if (age.months > 0) add("${age.months} мес.")
+                if (age.days > 0 || isEmpty()) add("${age.days.coerceAtLeast(0)} дн.")
+            }.joinToString(" ")
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DiaryScreen.entries.forEach { screen ->
-                FilterChip(selected = tab == screen, onClick = { tab = screen }, label = { Text(screen.label) })
-            }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    DiaryChrome(
+        tab, profile.name, profileAge, busy, select = { tab = it }, openProfile = { showProfile = true },
+        openReminders = if (tab == DiaryScreen.TODAY && !showStoolCalendar) ({ showReminders = true }) else null,
+    ) {
         when (tab) {
             DiaryScreen.TODAY -> {
                 val zone = ZoneId.systemDefault()
-                val summary = remember(all, now / 60_000, today, zone) { todaySummary(all, System.currentTimeMillis(), zone) }
-                TodayView(summary, now, busy, addEvent = { openNewEvent(it, today) },
-                    quickSleep = { quickTimedKind = SLEEP }, quickFeeding = { showFeedingTypes = true }, timerCard = timerCard)
+                val stoolHistory = remember(all) { stoolEntries(all) }
+                val firstRecorded = stoolHistory.indexOfFirst { it.start <= now }
+                val recorded = remember(stoolHistory, firstRecorded) {
+                    if (firstRecorded < 0) emptyList() else stoolHistory.subList(firstRecorded, stoolHistory.size)
+                }
+                val lastStool = remember(recorded, today, zone) { lastStoolLabel(recorded.firstOrNull(), today, zone) }
+                if (showStoolCalendar) {
+                    BackHandler { showStoolCalendar = false }
+                    StoolCalendar(
+                        recorded, today, zone, lastStool, busy,
+                        close = { showStoolCalendar = false },
+                        add = { openNewEvent(DIAPER, it, DIAPER_STOOL) },
+                        edit = ::editEvent, delete = { deleting = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    val summary = remember(all, now / 60_000, today, zone) { todaySummary(all, System.currentTimeMillis(), zone) }
+                    val sleeping = activeTimer?.kind == SLEEP
+                    val wake = remember(all, now / MINUTE_MS, sleeping, reminderSettings.wake) {
+                        predictWake(all, System.currentTimeMillis(), sleeping, reminderSettings.wake)
+                    }
+                    val nextPlan = remember(careItems, now / MINUTE_MS, zone) { nextPlannerItem(careItems, Instant.ofEpochMilli(now), zone) }
+                    val latestMedicine = remember(all, now / MINUTE_MS) {
+                        all.firstOrNull { it.kind == MEDICINE_GIVEN && it.start <= now }
+                    }
+                    TodayView(summary, now, busy, profile.name, profileAge, activeTimer != null,
+                        addEvent = { openNewEvent(it, today) }, editEvent = ::editEvent,
+                        quickSleep = { quickTimedKind = SLEEP }, quickFeeding = { showFeedingTypes = true },
+                        lastStool = lastStool, openStoolCalendar = { showStoolCalendar = true },
+                        wake = wake, sleeping = sleeping,
+                        nextPlan = nextPlan, openPlanner = {
+                            openPlannerDay = nextPlan?.day ?: today.toString()
+                            tab = DiaryScreen.PLANS
+                        },
+                        latestMedicine = latestMedicine, openWellbeing = { tab = DiaryScreen.WELLBEING }, timerCard = timerCard)
+                }
             }
-            DiaryScreen.DIARY -> {
+            DiaryScreen.DIARY -> if (showHistorySearch) {
+                BackHandler { showHistorySearch = false }
+                DiarySearchView(
+                    all, busy, edit = ::editEvent, delete = { deleting = it },
+                    close = { showHistorySearch = false }, modifier = Modifier.weight(1f).imePadding(),
+                )
+            } else {
+                TextButton(onClick = { showHistorySearch = true }) { Text("Поиск по истории") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { day = day.minusDays(1) }) { Text("‹ День") }
                     TextButton(onClick = { val d = day; DatePickerDialog(context, { _, y, m, n -> day = LocalDate.of(y,m+1,n) },d.year,d.monthValue-1,d.dayOfMonth).show() }) { Text(day.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))) }
@@ -271,40 +390,81 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
                         Text(message, Modifier.padding(16.dp))
                     }
                     items(visibleEntries, key = { it.id }) { e ->
-                        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                            Text(e.kind, style = MaterialTheme.typography.titleMedium)
-                            Text(diaryTimestamp(e.start) + (e.end?.let { " → ${diaryTimestamp(it)} · ${diaryDuration(it-e.start)}" } ?: ""), style = MaterialTheme.typography.bodySmall)
-                            if (e.detail.isNotBlank()) Text(e.detail)
-                            e.value?.let { Text("$it ${when(e.kind) { "Рост" -> "см"; "Вес" -> "кг"; "Смесь" -> "мл"; else -> "г" }}") }
-                            if (e.note.isNotBlank()) Text(e.note)
-                            Row { TextButton(onClick = { editor = e; showEditor = true }, enabled = !busy) { Text("Изменить") }; TextButton(onClick = { deleting = e }, enabled = !busy) { Text("Удалить") } }
-                        } }
+                        DiaryEntryCard(e, busy, edit = ::editEvent, delete = { deleting = it })
                     }
                 }
             }
             DiaryScreen.CHARTS -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                SleepChart(all)
+                SleepChart(all, now, activeTimer?.takeIf { it.kind == SLEEP }?.start)
                 Text("Рост и вес", style = MaterialTheme.typography.titleLarge)
                 Text("Ваши измерения по датам; графики не являются медицинской оценкой.", style = MaterialTheme.typography.bodySmall)
                 listOf("Рост", "Вес").forEach { kind ->
                     val points = all.filter { it.kind == kind && it.value != null }.sortedBy { it.start }
                     Text("$kind (${if(kind == "Рост") "см" else "кг"})", Modifier.padding(top = 20.dp), style = MaterialTheme.typography.titleMedium)
                     if(points.isEmpty()) Text("Добавьте измерение в дневнике") else {
+                        val chartColor = if (kind == "Рост") Lilac.ink else Peach.ink
                         Canvas(Modifier.fillMaxWidth().height(160.dp).padding(16.dp)) {
                             val min = points.minOf { it.value!! }; val max = points.maxOf { it.value!! }
                             val span = (points.last().start - points.first().start).coerceAtLeast(1)
                             val coords = points.map { Offset(if(points.size == 1) size.width/2 else ((it.start-points.first().start).toDouble()/span*size.width).toFloat(), (size.height - ((it.value!!-min)/(max-min).coerceAtLeast(1.0))*size.height).toFloat().coerceIn(4f,size.height-4)) }
-                            coords.zipWithNext().forEach { (a,b) -> drawLine(Color(0xFF426B62),a,b,5f) }
-                            coords.forEach { drawCircle(Color(0xFF426B62),6f,it) }
+                            coords.zipWithNext().forEach { (a,b) -> drawLine(chartColor,a,b,5f) }
+                            coords.forEach { drawCircle(chartColor,6f,it) }
                         }
                         points.takeLast(10).forEach { Text("${diaryDate(it.start).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — ${it.value}") }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
             }
-            DiaryScreen.FOOD -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FoodHistoryView(all)
-            }
+            DiaryScreen.FOOD -> FoodScreen(
+                all, today, busy, add = { foodDay, product -> openNewEvent(SOLIDS, foodDay, product) },
+                edit = ::editEvent, delete = { deleting = it }, modifier = Modifier.weight(1f),
+            )
+            DiaryScreen.WELLBEING -> WellbeingView(
+                all, busy, add = { openNewEvent(it, today) }, edit = ::editEvent, delete = { deleting = it },
+                modifier = Modifier.weight(1f),
+            )
+            DiaryScreen.MEDICAL -> MedicalHistory(
+                medicalRecords, db, medicalDraft, today, busy || loadedMedical == null, modifier = Modifier.weight(1f),
+            )
+            DiaryScreen.PLANS -> CareView(
+                careItems, today, profile, busy || loadedCare == null,
+                save = { item -> scope.launch {
+                    try {
+                        db.care().put(item)
+                        if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
+                    }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "Не удалось сохранить запись" }
+                } },
+                delete = { item -> scope.launch {
+                    try {
+                        db.care().delete(item.id)
+                        if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
+                    }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "Не удалось удалить запись" }
+                } },
+                medicineKit = { modifier ->
+                    val weight = remember(all, now / MINUTE_MS) { latestRecordedWeight(all, System.currentTimeMillis()) }
+                    MedicineKit(
+                        medicines, weight, profile, today, busy || loadedMedicines == null,
+                        addWeight = { openNewEvent("Вес", today) },
+                        save = { item -> scope.launch {
+                            try { db.medicines().put(item) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { error = "Не удалось сохранить препарат" }
+                        } },
+                        delete = { item -> scope.launch {
+                            try { db.medicines().delete(item.id) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { error = "Не удалось удалить препарат" }
+                        } },
+                        modifier = modifier,
+                    )
+                },
+                openPlannerDay = openPlannerDay, clearPlannerDay = { openPlannerDay = null },
+                modifier = Modifier.weight(1f),
+            )
             DiaryScreen.ADVICE -> AgeAdviceView(profile, today, editProfile = { showProfile = true })
             DiaryScreen.DATA -> Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Резервная копия", style = MaterialTheme.typography.titleLarge)
@@ -325,14 +485,26 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
                     } finally { busy = false }
                 } }, enabled = !busy) { Text("Выгрузить копию до импорта") }
                 Text("Выгрузки", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
+                OutlinedButton(onClick = { showReportPeriod = true }, enabled = !busy) { Text("PDF-отчёт для педиатра") }
                 Text("Дата, выбранная в дневнике · ${day.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}")
                 OutlinedButton(onClick = { export(true) }, enabled = !busy) { Text("JSON за выбранный день") }
                 OutlinedButton(onClick = { export(false, csv = true) }, enabled = !busy) { Text("CSV за всё время") }
                 OutlinedButton(onClick = { export(true, csv = true) }, enabled = !busy) { Text("CSV за выбранный день") }
-                Text("Обычный JSON и CSV содержат личные данные ребёнка. Храните их в защищённом месте.", style = MaterialTheme.typography.bodySmall)
+                Text("PDF, обычный JSON и CSV содержат личные данные ребёнка. Храните их в защищённом месте.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
+    if (showReportPeriod) ReportPeriodDialog(today, dismiss = { showReportPeriod = false }) { period ->
+        pendingReport = period
+        try {
+            pdfExporter.launch("baby-check-report-${period.first}-${period.last}.pdf")
+            showReportPeriod = false
+        } catch (_: android.content.ActivityNotFoundException) {
+            pendingReport = null
+            error = "Не удалось открыть выбор файла для PDF."
+        }
+    }
+    if (showReminders) ReminderDialog(context.diaryReminders, dismiss = { showReminders = false })
     if (showFeedingTypes) FeedingTypeDialog(onSelect = { kind ->
         showFeedingTypes = false
         if (kind == BREASTFEEDING) quickTimedKind = kind else openNewEvent(kind, today)
@@ -355,15 +527,15 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
         )
     }
     if (showEditor) key(editorVersion) {
-        EventEditor(editor, editorDay, editorKind, onDismiss = { showEditor = false }) { e -> scope.launch {
+        EventEditor(editor, editorDay, editorKind, editorDetail, medicines, onDismiss = { showEditor = false }) { e -> scope.launch {
             try {
                 db.events().put(e)
                 showEditor = false
-                refreshDiaryWidgets(context)
+                store.refreshDiaryOutputs()
             } catch(ex: Exception) { error = "Не удалось сохранить: ${ex.localizedMessage}" }
         } }
     }
-    deleting?.let { e -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить запись?") }, text = { Text("${e.kind}, ${diaryTimestamp(e.start)}. Действие нельзя отменить без резервной копии.") }, confirmButton = { TextButton(onClick = { scope.launch { try { db.events().delete(e.id); deleting = null; refreshDiaryWidgets(context) } catch(ex: Exception) { error = "Не удалось удалить запись" } } }) { Text("Удалить") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
+    deleting?.let { e -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить запись?") }, text = { Text("${eventKindLabel(e.kind)}, ${diaryTimestamp(e.start)}. Действие нельзя отменить без резервной копии.") }, confirmButton = { TextButton(onClick = { scope.launch { try { db.events().delete(e.id); deleting = null; store.refreshDiaryOutputs() } catch(ex: Exception) { error = "Не удалось удалить запись" } } }) { Text("Удалить") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
     if (showProfile) ProfileEditor(profile, { showProfile = false }) { p -> profile = p; prefs.edit().putString("name",p.name).putString("birthday",p.birthday).commit(); showProfile = false }
     if (showBackupPassword) {
         BackupPasswordDialog(creating = true, busy, backupPasswordError, dismiss = { showBackupPassword = false }) { password ->
@@ -372,7 +544,12 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
             val savedProfile = profile
             scope.launch {
                 try {
-                    draft.pendingExport = withContext(Dispatchers.IO) { encryptBackup(db.events().all(), savedProfile, password) }
+                    draft.pendingExport = withContext(Dispatchers.IO) {
+                        val backup = db.withTransaction {
+                            Transfer(db.events().all(), savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup())
+                        }
+                        encryptBackup(backup.events, savedProfile, password, backup.care, backup.medicines, backup.medical)
+                    }
                     exporter.launch("baby-check-protected-${LocalDate.now()}.json")
                     showBackupPassword = false
                 } catch (e: Exception) {
@@ -408,22 +585,48 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
     }
     draft.preview?.let { incoming ->
         val plan = remember(all, incoming, update) { planImport(all, incoming.events, update) }
-        RestorePreviewDialog(incoming, plan, update, restoreProfile, busy || loadedEvents == null,
+        val carePlan = remember(careItems, incoming, update) { planItemImport(careItems, incoming.care, update, CareItem::id) }
+        val medicinePlan = remember(medicines, incoming, update) { planItemImport(medicines, incoming.medicines, update, MedicineItem::id) }
+        var medicalPlan by remember(incoming, update, medicalRecords) { mutableStateOf<ItemImport<MedicalBackupRecord>?>(null) }
+        LaunchedEffect(incoming, update, medicalRecords) {
+            try {
+                medicalPlan = db.withTransaction { db.planMedicalImport(incoming.medical, update) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                draft.preview = null
+                error = "Не удалось проверить записи медкарты в копии."
+            }
+        }
+        RestorePreviewDialog(incoming, plan, carePlan, medicinePlan, medicalPlan, update, restoreProfile,
+            busy || loadedEvents == null || loadedCare == null || loadedMedicines == null || medicalPlan == null,
             onUpdate = { update = it }, onRestoreProfile = { restoreProfile = it }, dismiss = { draft.preview = null }) {
             busy = true
             val applyUpdate = update
             val applyProfile = restoreProfile
             val previousProfile = profile
+            val expectedMedical = medicalPlan
             scope.launch {
                 try {
                     db.withTransaction {
                         val current = db.events().all()
+                        val currentCare = db.care().all()
+                        val currentMedicines = db.medicines().all()
                         val freshPlan = planImport(current, incoming.events, applyUpdate)
-                        check(freshPlan == plan) { "Дневник изменился. Проверьте обновлённый предпросмотр." }
-                        if (freshPlan.changed.isNotEmpty() || applyProfile) withContext(Dispatchers.IO) {
+                        val freshCare = planItemImport(currentCare, incoming.care, applyUpdate, CareItem::id)
+                        val freshMedicines = planItemImport(currentMedicines, incoming.medicines, applyUpdate, MedicineItem::id)
+                        val freshMedical = db.planMedicalImport(incoming.medical, applyUpdate)
+                        check(freshPlan == plan && freshCare == carePlan && freshMedicines == medicinePlan && freshMedical == expectedMedical) {
+                            "Дневник изменился. Проверьте обновлённый предпросмотр."
+                        }
+                        if (freshPlan.changed.isNotEmpty() || freshCare.changed > 0 || freshMedicines.changed > 0 ||
+                            freshMedical.changed > 0 || applyProfile
+                        ) withContext(Dispatchers.IO) {
                             val temp = File(context.filesDir, "before-import.tmp")
                             try {
-                                temp.writeText(TransferJson.encode(current, previousProfile))
+                                val previous = TransferJson.encode(current, previousProfile, currentCare, currentMedicines, db.medicalBackup())
+                                require(previous.toByteArray(Charsets.UTF_8).size <= JSON_LIMIT) { "Копия до импорта превышает 20 МБ" }
+                                temp.writeText(previous)
                                 check(temp.renameTo(File(context.filesDir, "before-import.json"))) { "Не удалось сохранить резервную копию" }
                             } finally {
                                 temp.delete()
@@ -431,6 +634,11 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
                         }
                         freshPlan.added.forEach { db.events().put(it) }
                         freshPlan.changed.forEach { db.events().put(it) }
+                        freshCare.writes.forEach { db.care().put(it) }
+                        freshMedicines.writes.forEach { db.medicines().put(it) }
+                        freshMedical.writes.forEach { entry ->
+                            db.saveMedical(entry.record, entry.photos.map(::decodeMedicalPhoto))
+                        }
                     }
                     if (applyProfile) {
                         val restored = incoming.profile
@@ -439,7 +647,8 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
                     }
                     draft.preview = null
                     notify("Импорт завершён")
-                    refreshDiaryWidgets(context)
+                    store.refreshDiaryOutputs()
+                    context.plannerNotifications.refresh()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     error = "Импорт не выполнен: ${e.localizedMessage}"
@@ -454,10 +663,10 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, widgetRequest: Widget
 private fun DiaryEventFilter(selected: String?, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) { Text(selected ?: "Все события") }
+        OutlinedButton(onClick = { expanded = true }) { Text(selected?.let(::eventKindLabel) ?: "Все события") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             (listOf(null) + kinds).forEach { kind ->
-                val label = kind ?: "Все события"
+                val label = kind?.let(::eventKindLabel) ?: "Все события"
                 DropdownMenuItem(
                     text = { Text(label) },
                     modifier = Modifier.testTag("diary-filter-$label"),
@@ -480,51 +689,115 @@ private fun MomentPicker(label: String, value: Long, change: (Long) -> Unit) {
     }) { Text("$label: ${diaryTimestamp(value)}") }
 }
 @Composable
-private fun EventEditor(existing: Event?, day: LocalDate, initialKind: String, onDismiss: () -> Unit, save: (Event) -> Unit) {
+private fun EventEditor(
+    existing: Event?, day: LocalDate, initialKind: String, initialDetail: String,
+    medicines: List<MedicineItem>,
+    onDismiss: () -> Unit, save: (Event) -> Unit,
+) {
     val eventId = remember { existing?.id ?: UUID.randomUUID().toString() }
     var kind by remember { mutableStateOf(existing?.kind ?: initialKind) }
     var start by remember { mutableLongStateOf(existing?.start ?: day.atTime(LocalTime.now()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()) }
     var end by remember { mutableLongStateOf(existing?.end ?: start) }
-    var detail by remember { mutableStateOf(existing?.detail ?: "") }
+    var detail by remember { mutableStateOf(existing?.detail ?: initialDetail) }
     var value by remember { mutableStateOf(existing?.value?.toString() ?: "") }
     var note by remember { mutableStateOf(existing?.note ?: "") }
+    var dose by remember { mutableStateOf(existing?.dose ?: "") }
+    val oldFood = existing?.foodObservation
+    var ingredients by remember { mutableStateOf(oldFood?.ingredients.orEmpty().joinToString(", ")) }
+    var portion by remember { mutableStateOf(oldFood?.portion.orEmpty()) }
+    var foodReaction by remember { mutableStateOf(oldFood?.reaction ?: false) }
     var error by remember { mutableStateOf("") }
     var chooseKind by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if(existing == null) "Новое событие" else "Изменить событие") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box {
-                OutlinedButton(onClick = { chooseKind = true }) { Text("$kind ▾") }
+                OutlinedButton(onClick = { chooseKind = true }) { Text("${eventKindLabel(kind)} ▾") }
                 DropdownMenu(expanded = chooseKind, onDismissRequest = { chooseKind = false }) {
-                    kinds.forEach { k -> DropdownMenuItem(text = { Text(k) }, onClick = { kind = k; detail = ""; value = ""; chooseKind = false }) }
+                    kinds.forEach { k ->
+                        DropdownMenuItem(text = { Text(eventKindLabel(k)) }, onClick = {
+                            if (k != kind) {
+                                kind = k
+                                detail = ""
+                                value = ""
+                                dose = ""
+                                ingredients = ""
+                                portion = ""
+                                foodReaction = false
+                                error = ""
+                            }
+                            chooseKind = false
+                        })
+                    }
                 }
             }
             if (kind == DIAPER) Column {
-                listOf("Мочеиспускание", "Стул", "Смешанный").forEach { type ->
-                    FilterChip(detail == type, { detail = type }, label = { Text(type) })
+                diaperTypes.forEach { type ->
+                    FilterChip(detail == type, { detail = type }, label = { Text(diaperTypeLabel(type)) })
                 }
             }
-            MomentPicker("Начало",start) { start = it }
+            MomentPicker(if (kind in wellbeingKinds) "Дата и время" else "Начало", start) { start = it }
             if(kind in listOf("Сон", "Грудное кормление")) MomentPicker("Окончание",end) { end = it }
             when(kind) {
                 "Грудное кормление" -> Row { listOf("Левая", "Правая").forEach { s -> FilterChip(detail == s,{detail = s},label = { Text(s) }) } }
-                "Прикорм" -> OutlinedTextField(detail,{detail=it.take(1000)},label = {Text("Продукт / блюдо")},modifier=Modifier.fillMaxWidth())
+                SOLIDS -> {
+                    OutlinedTextField(detail, { detail = it.take(1000) }, label = { Text("Продукт / блюдо") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(ingredients, { ingredients = it.take(2200) }, label = { Text("Ингредиенты через запятую") },
+                        supportingText = { Text("Для блюда из нескольких продуктов") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(portion, { portion = it.take(160) }, label = { Text("Порция (необязательно)") }, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(foodReaction, onCheckedChange = { foodReaction = it })
+                        Text("Заметили реакцию", color = if (foodReaction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                SYMPTOM -> OutlinedTextField(detail, { detail = it.take(1000) },
+                    label = { Text("Что заметили") }, modifier = Modifier.fillMaxWidth())
+                MEDICINE_GIVEN -> {
+                    if (medicines.isNotEmpty()) MedicineNamePicker(medicines) { detail = it }
+                    OutlinedTextField(detail, { detail = it.take(1000) },
+                        label = { Text("Название препарата") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(dose, { dose = it.take(120) },
+                        label = { Text("Фактическая доза с единицей") }, modifier = Modifier.fillMaxWidth())
+                }
             }
-            if(kind in listOf("Смесь", "Прикорм", "Рост", "Вес")) OutlinedTextField(value,{value=it},label={Text(when(kind){"Смесь"->"Объём, мл";"Прикорм"->"Количество, г (необязательно)";"Рост"->"Рост, см";else->"Вес, кг"})}, keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+            val measurementLabel = when (kind) {
+                FORMULA -> "Объём, мл"
+                SOLIDS -> "Количество, г (необязательно)"
+                "Рост" -> "Рост, см"
+                "Вес" -> "Вес, кг"
+                TEMPERATURE -> "Температура, °C"
+                else -> null
+            }
+            if (measurementLabel != null) OutlinedTextField(
+                value, { value = it }, label = { Text(measurementLabel) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(note,{note=it.take(10000)},label={Text(if(kind=="Прикорм") "Реакция и заметки" else "Заметки")},modifier=Modifier.fillMaxWidth())
             if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
         }
     }, confirmButton = { TextButton(onClick = {
         val numeric = value.replace(',','.').toDoubleOrNull()
         val timed = kind in listOf("Сон","Грудное кормление")
+        val food = if (kind == SOLIDS) FoodObservation(enteredIngredients(ingredients), foodReaction, portion.trim())
+            .takeUnless { it.ingredients.isEmpty() && !it.reaction && it.portion.isEmpty() } else null
         error = when {
             timed && end < start -> "Окончание не может быть раньше начала"
+            (kind in wellbeingKinds || kind == SOLIDS) && start > System.currentTimeMillis() -> "Укажите время фактического события"
+            kind == TEMPERATURE && !validTemperature(numeric) -> "Проверьте значение температуры в °C"
+            kind == SYMPTOM && detail.isBlank() -> "Укажите, что заметили"
+            kind == MEDICINE_GIVEN && (detail.isBlank() || dose.isBlank()) -> "Укажите препарат и фактическую дозу"
             kind in listOf("Смесь","Рост","Вес") && (numeric == null || !numeric.isFinite() || numeric <= 0) -> "Укажите положительное число"
             kind=="Прикорм" && detail.isBlank() -> "Укажите продукт"
             kind=="Прикорм" && value.isNotBlank() && (numeric==null || !numeric.isFinite() || numeric<=0) -> "Количество должно быть положительным"
+            food != null && !food.isValid() -> "Укажите до 20 ингредиентов, до 100 символов каждый"
             kind in listOf("Подгузник","Грудное кормление") && detail.isBlank() -> "Выберите вариант"
             else -> ""
         }
-        if(error.isBlank()) save(Event(eventId,kind,start,if(timed) end else null,detail.trim(),if(kind in listOf("Смесь","Рост","Вес","Прикорм")) numeric else null,note.trim()))
+        if (error.isBlank()) save(Event(
+            id = eventId, kind = kind, start = start, end = if (timed) end else null, detail = detail.trim(),
+            value = if (kind in listOf(FORMULA, "Рост", "Вес", SOLIDS, TEMPERATURE)) numeric else null,
+            note = note.trim(), dose = if (kind == MEDICINE_GIVEN) dose.trim() else "", foodObservation = food,
+        ))
     }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick=onDismiss) { Text("Отмена") } })
 }
 @Composable

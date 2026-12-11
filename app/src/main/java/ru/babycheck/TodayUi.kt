@@ -1,83 +1,261 @@
 package ru.babycheck
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val todayDate = DateTimeFormatter.ofPattern("d MMMM, EEEE", Locale.forLanguageTag("ru"))
+private val russian = Locale.forLanguageTag("ru")
+private val todayDate = DateTimeFormatter.ofPattern("EEEE, d MMMM", russian)
+private val planDate = DateTimeFormatter.ofPattern("d MMMM", russian)
+private val sleepClock = DateTimeFormatter.ofPattern("HH:mm")
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TodayView(
     summary: TodaySummary,
     now: Long,
     busy: Boolean,
+    profileName: String,
+    profileAge: String?,
+    timerActive: Boolean,
     addEvent: (String) -> Unit,
+    editEvent: (Event) -> Unit,
     quickSleep: () -> Unit,
     quickFeeding: () -> Unit,
+    lastStool: String?,
+    openStoolCalendar: () -> Unit,
+    wake: WakePrediction,
+    sleeping: Boolean,
+    nextPlan: CareItem?,
+    openPlanner: () -> Unit,
+    latestMedicine: Event?,
+    openWellbeing: () -> Unit,
     timerCard: @Composable () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column {
-            Text("Сводка за сегодня", style = MaterialTheme.typography.titleLarge)
-            Text(summary.day.format(todayDate), style = MaterialTheme.typography.bodyMedium)
+        TodayHero(profileName, profileAge, summary.day)
+        TodayActions(summary, busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
+        if (timerActive) timerCard()
+
+        val planTime = nextPlan?.let { plan ->
+            val date = if (plan.day == summary.day.toString()) "Сегодня"
+                else LocalDate.parse(plan.day).format(planDate)
+            listOf(date, plan.time).filter(String::isNotBlank).joinToString(" · ")
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = quickSleep, modifier = Modifier.testTag("quick-sleep"), enabled = !busy) { Text(SLEEP) }
-            OutlinedButton(onClick = quickFeeding, enabled = !busy) { Text("Кормление") }
-            OutlinedButton(onClick = { addEvent(DIAPER) }, enabled = !busy) { Text(DIAPER) }
-        }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Последнее кормление", style = MaterialTheme.typography.titleMedium)
-                val feeding = summary.lastFeeding
-                if (feeding == null) {
-                    Text("Кормлений пока нет")
-                } else {
-                    val since = (now - (feeding.end ?: feeding.start)).coerceAtLeast(0)
-                    val elapsed = if (since < 60_000) "только что" else "${diaryDuration(since)} назад"
-                    val label = when (feeding.kind) {
-                        FORMULA -> feeding.value?.let { "$FORMULA · ${it.toString().removeSuffix(".0")} мл" } ?: FORMULA
-                        SOLIDS -> "$SOLIDS · ${feeding.detail}"
-                        else -> feeding.kind
-                    }
-                    Text("$label · $elapsed", maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TodayShortcut(
+            if (nextPlan == null) "Планер" else "Ближайшее дело",
+            nextPlan?.title ?: "Ближайших дел нет", DiaryGlyph.CALENDAR, Peach, busy, openPlanner, footnote = planTime,
+        )
+
+        val feeding = summary.lastFeeding
+        TodayRecordCard("Последнее кормление", DiaryGlyph.BOTTLE, Butter, busy, feeding?.let { { editEvent(it) } }) {
+            if (feeding == null) {
+                Text("Кормлений пока нет", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                val since = (now - (feeding.end ?: feeding.start)).coerceAtLeast(0)
+                val elapsed = if (since < 60_000) "только что" else "${diaryDuration(since)} назад"
+                val label = when (feeding.kind) {
+                    FORMULA -> feeding.value?.let { "$FORMULA · ${it.toString().removeSuffix(".0")} мл" } ?: FORMULA
+                    SOLIDS -> "$SOLIDS · ${feeding.detail}"
+                    else -> feeding.kind
                 }
-                summary.lastBreastfeeding?.let { Text("Последняя грудь · ${it.detail}") }
+                Text("$label · $elapsed", maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+            summary.lastBreastfeeding?.let { Text("Последняя грудь · ${it.detail}", style = MaterialTheme.typography.bodySmall) }
+        }
+        val wellbeing = latestMedicine?.let { "${it.detail} · ${it.dose}" }
+            ?: "Температура, симптомы и лекарства"
+        TodayShortcut("Самочувствие", wellbeing, DiaryGlyph.HEART, Rose, busy, openWellbeing,
+            footnote = latestMedicine?.let { "Дано · ${diaryTimestamp(it.start)}" })
+        TodayShortcut(STOOL_LABEL, lastStool ?: "Записей пока нет", DiaryGlyph.DIAPER, Mint, busy, openStoolCalendar)
+
+        if (!timerActive) timerCard()
+        TodayRecordCard("Бодрствование", DiaryGlyph.SUN, Butter, busy) {
+            when {
+                sleeping -> Text("Таймер сна запущен", style = MaterialTheme.typography.bodyMedium)
+                wake.wake == null -> Text("Завершите запись сна, чтобы увидеть время с пробуждения", style = MaterialTheme.typography.bodyMedium)
+                else -> {
+                    Text("С последнего записанного пробуждения · ${diaryDuration(now - wake.wake)}", style = MaterialTheme.typography.bodyMedium)
+                    val target = wake.target
+                    val message = when {
+                        target == null -> "Для ориентира нужны три промежутка между снами за последние 14 дней. Свой интервал можно указать в напоминаниях."
+                        target <= now -> "Запланированное время сна прошло"
+                        else -> "Ориентир на сон · ${diaryDate(target).format(sleepClock)}"
+                    }
+                    Text(message, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Сон · ${diaryDuration(summary.sleepMs)}", style = MaterialTheme.typography.bodyMedium)
-            Text("Кормлений · ${summary.feedingCount}", style = MaterialTheme.typography.bodyMedium)
-            Text("Подгузников · ${summary.diaperCount}", style = MaterialTheme.typography.bodyMedium)
+        summary.lastSleep?.let { sleep ->
+            val end = checkNotNull(sleep.end)
+            TodayRecordCard("Последний сон", DiaryGlyph.MOON, Lilac, busy, { editEvent(sleep) }) {
+                Text("${diaryDuration(end - sleep.start)} · до ${diaryTimestamp(end)}", style = MaterialTheme.typography.bodyMedium)
+            }
         }
-        timerCard()
         Button(onClick = { addEvent(SLEEP) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
             Text("+ Добавить событие")
+        }
+    }
+}
+
+@Composable
+private fun TodayHero(profileName: String, profileAge: String?, day: LocalDate) {
+    Surface(Modifier.fillMaxWidth().testTag("today-overview"), shape = MaterialTheme.shapes.extraLarge, color = Lilac.surface) {
+        Row(
+            Modifier.background(Brush.horizontalGradient(listOf(Lilac.surface, Color(0xFFE6D6FF))))
+                .heightIn(min = 142.dp).padding(start = 18.dp, top = 18.dp, end = 12.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                val date = day.format(todayDate).replaceFirstChar { it.titlecase(russian) }
+                Text(date, style = MaterialTheme.typography.labelLarge, color = Lilac.ink)
+                Text(profileName, style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (profileAge != null) {
+                    Surface(shape = MaterialTheme.shapes.small, color = Color(0xFFFAF5FF)) {
+                        Text(profileAge, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = Lilac.ink, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            val density = LocalDensity.current
+            if (density.fontScale < 1.6f) HeroSun(Modifier.size(92.dp))
+        }
+    }
+}
+
+@Composable
+private fun HeroSun(modifier: Modifier) {
+    Canvas(modifier) {
+        val center = Offset(size.width * 0.53f, size.height * 0.50f)
+        drawCircle(Color(0xFFEFE6FF), size.minDimension * 0.47f, center)
+        rotate(-14f, center) {
+            val star = sparklePath(center.x, center.y, size.minDimension * 0.44f)
+            drawPath(star, Color(0xFFFFFBF7), style = Stroke(width = 5.dp.toPx()))
+            drawPath(star, Color(0xFFFFC873))
+            val ink = Color(0xFF704225)
+            drawCircle(ink, 1.6.dp.toPx(), center + Offset(-6.dp.toPx(), -2.dp.toPx()))
+            drawCircle(ink, 1.6.dp.toPx(), center + Offset(6.dp.toPx(), -2.dp.toPx()))
+            drawArc(ink, 5f, 170f, useCenter = false,
+                topLeft = center + Offset(-3.5.dp.toPx(), 1.dp.toPx()), size = Size(7.dp.toPx(), 5.dp.toPx()),
+                style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round))
+        }
+        drawPath(sparklePath(size.width * 0.17f, size.height * 0.20f, 7.dp.toPx()), Color(0xFFB7D987))
+        drawPath(sparklePath(size.width * 0.85f, size.height * 0.76f, 8.dp.toPx()), Color(0xFFF49FBB))
+        drawCircle(Color.White, 2.dp.toPx(), Offset(size.width * 0.17f, size.height * 0.75f))
+    }
+}
+
+@Composable
+private fun TodayActions(summary: TodaySummary, busy: Boolean, sleep: () -> Unit, feed: () -> Unit, diaper: () -> Unit) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sleepValue = diaryDuration(summary.sleepMs)
+        val feedValue = "${summary.feedingCount} за день"
+        val diaperValue = "${summary.diaperCount} за день"
+        if (maxWidth < 304.dp || fontScale >= 1.25f) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodayShortcut(SLEEP, sleepValue, DiaryGlyph.MOON, Lilac, busy, sleep, Modifier.testTag("quick-sleep"))
+                TodayShortcut("Кормление", feedValue, DiaryGlyph.BOTTLE, Rose, busy, feed)
+                TodayShortcut(DIAPER, diaperValue, DiaryGlyph.DIAPER, Mint, busy, diaper)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodayActionTile(SLEEP, sleepValue, DiaryGlyph.MOON, Lilac, !busy, sleep,
+                    Modifier.weight(1f).testTag("quick-sleep"))
+                TodayActionTile("Кормление", feedValue, DiaryGlyph.BOTTLE, Rose, !busy, feed, Modifier.weight(1f))
+                TodayActionTile(DIAPER, diaperValue, DiaryGlyph.DIAPER, Mint, !busy, diaper, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayActionTile(
+    title: String,
+    value: String,
+    glyph: DiaryGlyph,
+    tint: DiaryTint,
+    enabled: Boolean,
+    click: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(onClick = click, enabled = enabled, modifier = modifier.heightIn(min = 106.dp),
+        colors = CardDefaults.cardColors(containerColor = tint.surface)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DiarySticker(glyph, tint, Modifier.size(32.dp))
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = tint.ink)
+        }
+    }
+}
+
+@Composable
+private fun TodayShortcut(
+    title: String,
+    description: String,
+    glyph: DiaryGlyph,
+    tint: DiaryTint,
+    busy: Boolean,
+    click: () -> Unit,
+    modifier: Modifier = Modifier,
+    footnote: String? = null,
+) {
+    Card(onClick = click, enabled = !busy, modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = tint.surface)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DiarySticker(glyph, tint, Modifier.size(40.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = tint.ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (footnote != null) Text(footnote, style = MaterialTheme.typography.labelMedium, color = tint.ink)
+            }
+            DiaryIcon(DiaryGlyph.CHEVRON, tint.ink, Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun TodayRecordCard(
+    title: String,
+    glyph: DiaryGlyph,
+    tint: DiaryTint,
+    busy: Boolean,
+    edit: (() -> Unit)? = null,
+    body: @Composable ColumnScope.() -> Unit,
+) {
+    OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DiarySticker(glyph, tint, Modifier.size(36.dp))
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (edit != null) TextButton(onClick = edit, enabled = !busy) { Text("Изменить") }
+            }
+            body()
         }
     }
 }
@@ -141,8 +319,8 @@ internal fun DiaryTimerCard(
     start: () -> Unit,
     finish: (String) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (active == null) Sky.surface else Lilac.surface)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (active == null) {
                 Text("Быстрый таймер", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

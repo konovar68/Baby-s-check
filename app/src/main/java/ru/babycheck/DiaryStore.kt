@@ -18,12 +18,19 @@ internal const val BREASTFEEDING = "Грудное кормление"
 internal const val FORMULA = "Смесь"
 internal const val SOLIDS = "Прикорм"
 internal const val DIAPER = "Подгузник"
+internal const val DIAPER_STOOL = "Стул"
+internal const val DIAPER_MIXED = "Смешанный"
+internal const val STOOL_LABEL = "Какательные дела"
+internal val diaperTypes = listOf("Мочеиспускание", DIAPER_STOOL, DIAPER_MIXED)
+internal fun diaperTypeLabel(type: String) = if (type == DIAPER_STOOL) STOOL_LABEL else type
 internal const val LEFT = "Левая"
 internal const val RIGHT = "Правая"
 internal val feedingKinds = setOf(BREASTFEEDING, FORMULA, SOLIDS)
 
 class DiaryApplication : Application() {
     internal val store by lazy { DiaryStore(this) }
+    internal val reminders by lazy { DiaryReminders(this) }
+    internal val planner by lazy { PlannerNotifications(this) }
 }
 
 internal val Context.diaryStore: DiaryStore
@@ -32,7 +39,8 @@ internal val Context.diaryStore: DiaryStore
 internal data class DiaryTimer(val id: String, val kind: String, val start: Long, val side: String)
 
 internal class DiaryStore(private val context: Context) {
-    val db = Room.databaseBuilder(context, DiaryDb::class.java, "diary.db").build()
+    val db = Room.databaseBuilder(context, DiaryDb::class.java, "diary.db")
+        .addMigrations(addCareItems, addMedicines, addPlannerRemindersAndWellbeing, addFoodObservations, addMedicalHistory).build()
     val prefs = context.getSharedPreferences("baby", Context.MODE_PRIVATE)
 
     private val timerMutex = Mutex()
@@ -76,7 +84,12 @@ internal class DiaryStore(private val context: Context) {
         try {
             timerMutex.withLock { change() }
         } finally {
-            refreshDiaryWidgets(context)
+            refreshDiaryOutputs()
         }
+    }
+
+    suspend fun refreshDiaryOutputs() {
+        context.diaryReminders.refreshWakeAlarm()
+        refreshDiaryWidgets(context)
     }
 }

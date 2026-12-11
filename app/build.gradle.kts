@@ -20,7 +20,7 @@ val verifyReleaseSigning by tasks.registering {
 android {
     namespace = "ru.babycheck"
     compileSdk = 35
-    defaultConfig { applicationId = "ru.babycheck"; minSdk = 26; targetSdk = 35; versionCode = 6; versionName = "0.3.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "ru.babycheck"; minSdk = 26; targetSdk = 35; versionCode = 20; versionName = "0.3.14"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("release") {
             storeFile = signingEnvironment["ANDROID_KEYSTORE_PATH"]?.takeIf { it.isNotBlank() }?.let { file(it) }
@@ -40,6 +40,8 @@ android {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(verifyReleaseSigning) }
 
 dependencies {
+    implementation(files("libs/tesseract4android-4.9.0.aar"))
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3")

@@ -100,6 +100,9 @@ private val backupDate = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 internal fun RestorePreviewDialog(
     incoming: Transfer,
     plan: ImportPlan,
+    carePlan: ItemImport<CareItem>,
+    medicinePlan: ItemImport<MedicineItem>,
+    medicalPlan: ItemImport<MedicalBackupRecord>?,
     update: Boolean,
     restoreProfile: Boolean,
     busy: Boolean,
@@ -132,6 +135,18 @@ internal fun RestorePreviewDialog(
                     Text("Добавится · ${plan.added.size}")
                     Text("Обновится · ${plan.changed.size}")
                     Text("Будет пропущено · ${plan.skipped}")
+                    if (incoming.care.isNotEmpty()) {
+                        val skippedCare = incoming.care.size - carePlan.added - carePlan.changed
+                        Text("Планы — новых ${carePlan.added}, обновлений ${carePlan.changed}, пропусков $skippedCare")
+                    }
+                    if (incoming.medicines.isNotEmpty()) {
+                        val skippedMedicines = incoming.medicines.size - medicinePlan.added - medicinePlan.changed
+                        Text("Аптечка — новых ${medicinePlan.added}, обновлений ${medicinePlan.changed}, пропусков $skippedMedicines")
+                    }
+                    if (incoming.medical.isNotEmpty() && medicalPlan != null) {
+                        val skippedMedical = incoming.medical.size - medicalPlan.added - medicalPlan.changed
+                        Text("Медкарта — новых ${medicalPlan.added}, обновлений ${medicalPlan.changed}, пропусков $skippedMedical")
+                    }
                 }
                 item {
                     RestoreOption("Обновить существующие записи", update, !busy, onUpdate)
@@ -155,7 +170,11 @@ internal fun RestorePreviewDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && (restoreProfile || plan.added.isNotEmpty() || plan.changed.isNotEmpty()), onClick = apply) { Text("Применить") }
+            TextButton(
+                enabled = !busy && (restoreProfile || plan.added.isNotEmpty() || plan.changed.isNotEmpty() ||
+                    carePlan.writes.isNotEmpty() || medicinePlan.writes.isNotEmpty() || medicalPlan?.writes?.isNotEmpty() == true),
+                onClick = apply,
+            ) { Text("Применить") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Отмена") } },
     )
@@ -176,7 +195,7 @@ private fun RestoreOption(label: String, checked: Boolean, enabled: Boolean, cha
 
 @Composable
 private fun RestoreEntry(event: Event) {
-    val summary = listOf(event.kind, event.detail, event.value?.toString().orEmpty()).filter(String::isNotBlank)
+    val summary = listOf(eventKindLabel(event.kind), event.detail, event.value?.toString().orEmpty()).filter(String::isNotBlank)
     Column {
         Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(diaryTimestamp(event.start), style = MaterialTheme.typography.bodySmall)

@@ -17,16 +17,22 @@ data class SleepDay(val day: LocalDate, val intervals: List<SleepInterval>) {
 fun sleepDay(events: List<Event>, day: LocalDate, zone: ZoneId = ZoneId.systemDefault()): SleepDay {
     val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
     val until = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-    val pieces = events.asSequence().filter { it.kind == "Сон" && it.end != null }
+    return SleepDay(day, sleepIntervals(events, from, until))
+}
+
+internal fun sleepIntervals(events: List<Event>, from: Long, until: Long): List<SleepInterval> =
+    mergeSleepIntervals(events.asSequence().filter { it.kind == SLEEP && it.end != null }
         .map { SleepInterval(maxOf(it.start, from), minOf(it.end!!, until)) }
-        .filter { it.end > it.start }.sortedBy { it.start }.toList()
+        .filter { it.end > it.start }.toList())
+
+internal fun mergeSleepIntervals(intervals: List<SleepInterval>): List<SleepInterval> {
     val merged = mutableListOf<SleepInterval>()
-    pieces.forEach { next ->
+    intervals.sortedBy(SleepInterval::start).forEach { next ->
         val last = merged.lastOrNull()
         if (last != null && next.start < last.end) merged[merged.lastIndex] = SleepInterval(last.start, maxOf(last.end, next.end))
         else merged.add(next)
     }
-    return SleepDay(day, merged)
+    return merged
 }
 fun sleepRange(events: List<Event>, last: LocalDate, days: Int, zone: ZoneId = ZoneId.systemDefault()): List<SleepDay> {
     require(days in 1..366)
@@ -51,10 +57,18 @@ object TransferCsv {
     fun encode(events: List<Event>, profile: Profile, zone: ZoneId = ZoneId.systemDefault()): String {
         val time = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         fun timestamp(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).format(time)
+        fun details(event: Event): String {
+            val observation = event.foodObservation
+            return listOf(
+                event.detail, event.dose, observation?.ingredients.orEmpty().joinToString(", "),
+                observation?.portion.orEmpty(), if (observation?.reaction == true) "Отмечена реакция" else "",
+            ).filter(String::isNotBlank).joinToString(" · ")
+        }
         val rows = listOf(listOf("ID", "Ребёнок", "Дата рождения", "Событие", "Начало", "Окончание", "Длительность, мин", "Подробности", "Значение", "Единица", "Заметки")) +
             events.sortedBy { it.start }.map { e -> listOf(e.id, profile.name, profile.birthday, e.kind,
                 timestamp(e.start), e.end?.let(::timestamp) ?: "", e.end?.let { ((it-e.start)/60000.0).toString() } ?: "",
-                e.detail, e.value?.toString() ?: "", when(e.kind) { "Рост" -> "см"; "Вес" -> "кг"; "Смесь" -> "мл"; "Прикорм" -> "г"; else -> "" }, e.note) }
+                details(e), e.value?.toString() ?: "",
+                when(e.kind) { "Рост" -> "см"; "Вес" -> "кг"; "Смесь" -> "мл"; "Прикорм" -> "г"; TEMPERATURE -> "°C"; else -> "" }, e.note) }
         return "\uFEFF" + rows.joinToString("\r\n", postfix = "\r\n") { row -> row.joinToString(";", transform = ::cell) }
     }
 }

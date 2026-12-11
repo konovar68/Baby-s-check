@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 class DiarySmokeTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     @Test fun savesEventAndRetainsItAfterRecreation() {
-        ui.onNodeWithText("Дневник").performClick()
+        openSection("Дневник")
         ui.onNodeWithText("+ Добавить событие").performClick()
         ui.onNodeWithText("Сон ▾").performClick()
         ui.onNodeWithText("Купание").performClick()
@@ -25,11 +25,11 @@ class DiarySmokeTest {
         ui.onNodeWithText("Купание").assertIsDisplayed()
     }
     @Test fun timerSurvivesRecreationAndCanBeSaved() {
-        ui.onNodeWithText("Сводка за сегодня").assertIsDisplayed()
+        ui.onNodeWithTag("today-overview").assertIsDisplayed()
         ui.onNodeWithTag("quick-sleep").performClick()
         ui.onNodeWithText("Начать таймер сна").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("Завершить и сохранить").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Дневник").performClick()
+        openSection("Дневник")
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText("Завершить и сохранить").assertIsDisplayed().performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("Завершить и сохранить").fetchSemanticsNodes().isEmpty() }
@@ -48,7 +48,7 @@ class DiarySmokeTest {
     @Test fun diaperOpensItsTypePickerDirectly() {
         ui.onNodeWithText(DIAPER).performClick()
         ui.onNodeWithText("Мочеиспускание").assertIsDisplayed()
-        ui.onNodeWithText("Стул").assertIsDisplayed()
+        ui.onNodeWithText(STOOL_LABEL).assertIsDisplayed()
         ui.onNodeWithText("Смешанный").assertIsDisplayed()
     }
 
@@ -62,7 +62,7 @@ class DiarySmokeTest {
                 dao.put(formula)
                 dao.put(diaper)
             }
-            ui.onNodeWithText("Дневник").performClick()
+            openSection("Дневник")
             val timeline = ui.onNodeWithTag("diary-timeline")
             val summary = ui.onNode(hasText("Кормлений:", substring = true))
             timeline.performScrollToNode(hasText(formula.note))
@@ -88,5 +88,18 @@ class DiarySmokeTest {
                 dao.delete(diaper.id)
             }
         }
+    }
+
+    @Test fun drawerOpensTheSelectedSection() {
+        openSection("Самочувствие")
+        ui.onNodeWithText("Дневник самочувствия").assertIsDisplayed()
+        openSection("Сегодня")
+        ui.onNodeWithTag("today-overview").assertIsDisplayed()
+    }
+
+    private fun openSection(label: String) {
+        val menu = ui.onNodeWithContentDescription("Открыть меню")
+        if (menu.isDisplayed()) menu.performClick()
+        ui.onNode(hasText(label) and hasClickAction()).performClick()
     }
 }

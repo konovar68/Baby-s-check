@@ -34,4 +34,19 @@ class TodayTest {
         assertEquals(50 * 60_000L, summary.sleepMs)
         assertNull(summary.lastFeeding)
     }
+
+    @Test fun latestSleepIsSelectedByCompletionAcrossDays() {
+        val latestToEnd = Event("last", SLEEP, moment("04T22:00"), moment("05T02:00"))
+        val latestToStart = Event("shorter", SLEEP, moment("05T00:00"), moment("05T01:00"))
+        val missingEnd = Event("missing-end", SLEEP, moment("06T00:10"))
+        val futureEnd = Event("future", SLEEP, moment("06T00:20"), moment("06T08:00"))
+        val invalid = Event("invalid", SLEEP, moment("06T00:50"), moment("06T00:30"))
+        val summary = todaySummary(
+            listOf(futureEnd, latestToStart, missingEnd, latestToEnd, invalid),
+            moment("06T01:00"), zone,
+        )
+
+        assertEquals(latestToEnd, summary.lastSleep)
+        assertEquals(0L, summary.sleepMs)
+    }
 }

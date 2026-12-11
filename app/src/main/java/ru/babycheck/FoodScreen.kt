@@ -1,0 +1,335 @@
+package ru.babycheck
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private enum class FoodTab(val label: String) {
+    PRODUCTS("Продукты"), ALLERGENS("Аллергены"), CALENDAR("Календарь"), HISTORY("История")
+}
+
+private val foodDate = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FoodScreen(
+    events: List<Event>,
+    today: LocalDate,
+    busy: Boolean,
+    add: (LocalDate, String) -> Unit,
+    edit: (Event) -> Unit,
+    delete: (Event) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val foods = remember(events) { events.filter { it.kind == SOLIDS } }
+    val traces = remember(foods) { productObservations(foods) }
+    val checklist = remember(traces) { FoodChecklist(traces) }
+    var selected by rememberSaveable { mutableStateOf(FoodTab.PRODUCTS) }
+    var calendarDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val day = minOf(LocalDate.ofEpochDay(calendarDay), today)
+
+    Column(modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FoodTab.entries.forEach { tab ->
+                FilterChip(selected == tab, { selected = tab }, label = { Text(tab.label) })
+            }
+        }
+        Button(
+            onClick = { add(if (selected == FoodTab.CALENDAR) day else today, "") },
+            enabled = !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        ) { Text("＋ Записать прикорм") }
+        when (selected) {
+            FoodTab.PRODUCTS -> ProductChecklist(
+                checklist, traces, busy, open = { opened = it }, mark = { add(today, it) }, modifier = Modifier.weight(1f).imePadding(),
+            )
+            FoodTab.ALLERGENS -> AllergenChecklist(checklist, traces, busy, { opened = it }, Modifier.weight(1f))
+            FoodTab.CALENDAR -> FoodCalendar(foods, day, today, busy, { calendarDay = it.toEpochDay() }, edit, delete, Modifier.weight(1f))
+            FoodTab.HISTORY -> FoodHistoryView(foods, busy, edit, delete, Modifier.weight(1f).imePadding())
+        }
+    }
+
+    opened?.let { name ->
+        val product = matchingProduct(name) ?: FoodProduct(name, "🥣")
+        FoodProductDialog(
+            product, traces[foodProductKey(name)], busy,
+            add = { opened = null; add(today, name) },
+            edit = { opened = null; edit(it) },
+            delete = { opened = null; delete(it) },
+            dismiss = { opened = null },
+        )
+    }
+}
+
+@Composable
+private fun ProductChecklist(
+    checklist: FoodChecklist,
+    traces: Map<String, ProductObservations>,
+    busy: Boolean,
+    open: (String) -> Unit,
+    mark: (String) -> Unit,
+    modifier: Modifier,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCategories by remember { mutableStateOf(false) }
+    val activeCategory = category?.takeIf { title -> checklist.categories.any { it.title == title } }
+    val visible = checklist.categories.filter { activeCategory == null || it.title == activeCategory }.mapNotNull { group ->
+        val found = group.products.filter { matchesCatalogueQuery(it, query) }
+        if (found.isEmpty()) null else group to found
+    }
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+        item {
+            ChecklistSummary(checklist)
+        }
+        item {
+            OutlinedTextField(query, { query = it.take(100) }, singleLine = true,
+                label = { Text("Найти продукт") }, modifier = Modifier.fillMaxWidth())
+            Box {
+                TextButton(onClick = { showCategories = true }) { Text(activeCategory ?: "Все категории") }
+                DropdownMenu(showCategories, { showCategories = false }, modifier = Modifier.heightIn(max = 400.dp)) {
+                    DropdownMenuItem(text = { Text("Все категории") }, onClick = { category = null; showCategories = false })
+                    checklist.categories.forEach { group ->
+                        DropdownMenuItem(text = { Text(group.title) }, onClick = { category = group.title; showCategories = false })
+                    }
+                }
+            }
+        }
+        if (visible.isEmpty()) item { Text("Подходящих продуктов нет") }
+        visible.forEach { (group, shownProducts) ->
+            item(key = "category:${group.title}") {
+                FoodProgressLine(group.title, checklist.progress(group.products))
+            }
+            items(shownProducts, key = { "product:${foodProductKey(it.name)}" }) { product ->
+                val trace = traces[foodProductKey(product.name)]
+                FoodChecklistRow(product, trace, busy, { open(product.name) }, mark = { mark(product.name) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllergenChecklist(
+    checklist: FoodChecklist,
+    traces: Map<String, ProductObservations>,
+    busy: Boolean,
+    open: (String) -> Unit,
+    modifier: Modifier,
+) {
+    var expanded by rememberSaveable { mutableStateOf<AllergenGroup?>(null) }
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Peach.surface)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Аллергены", style = MaterialTheme.typography.titleLarge)
+                    FoodProgressLine("Продукты с отметками", checklist.allergens, Peach.ink)
+                    FoodProgressLine("Группы с отметками", checklist.allergenGroups, Peach.ink)
+                }
+            }
+        }
+        item {
+            Text("Для каждого продукта есть три отметки о пробах и четвёртая для повторного наблюдения. Шаги заполняются по фактическим датам.",
+                style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies"))
+                try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { }
+            }) { Text("Источник списка · FDA") }
+        }
+        AllergenGroup.entries.forEach { group ->
+            val products = checklist.allergensByGroup[group].orEmpty()
+            item(key = "allergen:${group.name}") {
+                val progress = checklist.progress(products)
+                Card(onClick = { expanded = if (expanded == group) null else group }, modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = if (expanded == group) Lilac.surface else MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(group.emoji, style = MaterialTheme.typography.headlineSmall)
+                        Column(Modifier.weight(1f)) {
+                            Text(group.title, style = MaterialTheme.typography.titleMedium)
+                            Text("Попробовали · ${progress.tried} из ${progress.total}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        DiaryIcon(DiaryGlyph.CHEVRON, Lilac.ink)
+                    }
+                }
+            }
+            if (expanded == group) {
+                items(products, key = { "allergen-product:${foodProductKey(it.name)}" }) { product ->
+                    val trace = traces[foodProductKey(product.name)]
+                    val count = trace?.individualDays(zone).orEmpty().size
+                    val summary = if (count == 4 && trace?.reaction == false) "🎉 Четыре наблюдения записаны"
+                        else "Отметок · $count из 4"
+                    FoodChecklistRow(product, trace, busy, { open(product.name) }, summary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChecklistSummary(checklist: FoodChecklist) {
+    val progress = checklist.overall
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Lilac.surface)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Попробовали ${progress.tried} из ${progress.total}", style = MaterialTheme.typography.titleLarge)
+            LinearProgressIndicator(
+                progress = { progress.fraction }, modifier = Modifier.fillMaxWidth(),
+                color = Lilac.ink, trackColor = Lilac.sticker,
+            )
+            FoodProgressLine("Обычные из списка", checklist.ordinary, Lilac.ink)
+            FoodProgressLine("Из списка аллергенов", checklist.allergens, Lilac.ink)
+            FoodProgressLine("Свои продукты", checklist.own, Lilac.ink)
+            Text("Список для записей о прикорме. Форму подачи подбирают по возрасту.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun FoodProgressLine(title: String, progress: FoodProgress, color: Color = MaterialTheme.colorScheme.primary) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Text("${progress.tried} из ${progress.total}", style = MaterialTheme.typography.labelLarge, color = color)
+    }
+}
+
+@Composable
+private fun FoodChecklistRow(
+    product: FoodProduct,
+    trace: ProductObservations?,
+    busy: Boolean,
+    open: () -> Unit,
+    summary: String? = null,
+    mark: (() -> Unit)? = null,
+) {
+    val tried = trace != null
+    val reaction = trace?.reaction == true
+    Card(
+        onClick = open, enabled = !busy,
+        modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (tried) "Есть запись" else "Пока не отмечено" },
+        colors = CardDefaults.cardColors(containerColor = when {
+            reaction -> MaterialTheme.colorScheme.errorContainer
+            tried -> Mint.surface
+            else -> MaterialTheme.colorScheme.surface
+        }),
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Checkbox(checked = tried, onCheckedChange = if (mark == null) null else {
+                { if (tried) open() else mark() }
+            }, enabled = !busy)
+            Text(product.emoji, style = MaterialTheme.typography.titleLarge)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(product.name, style = MaterialTheme.typography.titleMedium)
+                if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall)
+                if (reaction) Text("Есть запись с реакцией", color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            DiaryIcon(DiaryGlyph.CHEVRON, if (reaction) MaterialTheme.colorScheme.error else Lilac.ink, Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun FoodProductDialog(
+    product: FoodProduct,
+    trace: ProductObservations?,
+    busy: Boolean,
+    add: () -> Unit,
+    edit: (Event) -> Unit,
+    delete: (Event) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val days = trace?.individualDays(ZoneId.systemDefault()).orEmpty()
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("${product.emoji}  ${product.name}") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (product.allergen != null) item {
+                    Text("Пробы отдельного продукта", style = MaterialTheme.typography.titleMedium)
+                    listOf("Проба 1", "Проба 2", "Проба 3", "Повторное наблюдение").forEachIndexed { index, label ->
+                        val date = days.getOrNull(index)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Checkbox(date != null, onCheckedChange = null)
+                            Text(listOfNotNull(label, date?.format(foodDate)).joinToString(" · "))
+                        }
+                    }
+                    if (days.size == 4 && trace?.reaction == false) {
+                        Text("🎉 Отлично, четыре наблюдения записаны!", color = Mint.ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                if (trace?.reaction == true) item {
+                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer) {
+                        Text(
+                            "Этот продукт был в записи с реакцией. Перед повторной пробой обсудите её с педиатром.",
+                            Modifier.padding(10.dp), style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (trace == null && product.allergen == null) item { Text("Пока без записей") }
+                items(trace?.events.orEmpty(), key = Event::id) { DiaryEntryCard(it, busy, edit, delete) }
+            }
+        },
+        confirmButton = { TextButton(onClick = add, enabled = !busy) { Text("Записать наблюдение") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Закрыть") } },
+    )
+}
+
+@Composable
+private fun FoodCalendar(
+    foods: List<Event>,
+    day: LocalDate,
+    today: LocalDate,
+    busy: Boolean,
+    select: (LocalDate) -> Unit,
+    edit: (Event) -> Unit,
+    delete: (Event) -> Unit,
+    modifier: Modifier,
+) {
+    val zone = ZoneId.systemDefault()
+    val dated = remember(foods, zone) { foods.groupBy { java.time.Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() } }
+    val marked = remember(dated) { dated.filterValues { entries -> entries.any { it.foodObservation?.reaction == true } }.keys }
+    val records = dated[day].orEmpty()
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+        item {
+            MarkedMonthCalendar(day, today, count = { dated[it].orEmpty().size }, reaction = { it in marked }, select = select)
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                FoodDateLegend("Запись", MaterialTheme.colorScheme.primary)
+                FoodDateLegend("Отмечена реакция", MaterialTheme.colorScheme.error)
+            }
+        }
+        item {
+            Text(day.format(foodDate), style = MaterialTheme.typography.titleMedium)
+            if (records.isEmpty()) Text("За этот день записей нет")
+        }
+        items(records, key = Event::id) { DiaryEntryCard(it, busy, edit, delete) }
+    }
+}
+
+@Composable
+private fun FoodDateLegend(text: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(7.dp).background(color, CircleShape))
+        Text(text, style = MaterialTheme.typography.labelSmall)
+    }
+}
