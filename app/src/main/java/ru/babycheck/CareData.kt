@@ -86,6 +86,7 @@ internal fun decodeCare(array: JSONArray): List<CareItem> {
             else requireNotNull(item.get("remindBeforeMinutes").toString().toIntOrNull())).also { record ->
             require(record.id.isNotBlank() && record.id.length <= 100 && ids.add(record.id))
             require(record.kind == CARE_VACCINE || !record.id.startsWith(VACCINE_ID_PREFIX))
+            require(record.kind == CARE_TOOTH || !record.id.startsWith(TOOTH_ID_PREFIX))
             require(record.title.isNotBlank() && record.title.length <= 500 && record.note.length <= 2000)
             require(record.day.length in listOf(0, 10) && record.time.length in listOf(0, 5))
             require(record.remindBeforeMinutes == null ||
@@ -100,6 +101,10 @@ internal fun decodeCare(array: JSONArray): List<CareItem> {
                     if (record.day.isNotEmpty()) LocalDate.parse(record.day)
                     require(record.time.isEmpty())
                     require(!record.done || (record.day.isNotEmpty() && record.note.isNotBlank()))
+                }
+                CARE_TOOTH -> {
+                    require(record.id in babyTeethById && record.done && record.time.isEmpty())
+                    require(LocalDate.parse(record.day).year in 1..9999)
                 }
                 else -> error("Неизвестный тип записи в планах")
             }

@@ -10,9 +10,9 @@ class FoodObservationTest {
     private val zone = ZoneId.of("Europe/Moscow")
     private val firstDay = LocalDate.of(2026, 12, 3)
 
-    @Test fun checklistCoversAllNineGroupsAndKeepsIndividualNutsSeparate() {
+    @Test fun checklistCoversAllAllergenGroupsAndKeepsIndividualNutsSeparate() {
         val catalogue = foodCatalogue.flatMap(FoodCategory::products)
-        assertEquals(9, catalogue.mapNotNull(FoodProduct::allergen).toSet().size)
+        assertEquals(AllergenGroup.entries.toSet(), catalogue.mapNotNull(FoodProduct::allergen).toSet())
         assertEquals("🍒", matchingProduct("ВИШНЯ")?.emoji)
         assertEquals("🥜", matchingProduct("Арахисовая паста")?.emoji)
         assertEquals(AllergenGroup.TREE_NUTS, matchingProduct("Кешью")?.allergen)
@@ -20,6 +20,49 @@ class FoodObservationTest {
         val observed = productObservations(listOf(event("Миндаль", firstDay)))
         assertTrue(foodProductKey("Миндаль") in observed)
         assertFalse(foodProductKey("Кешью") in observed)
+    }
+
+    @Test fun catalogueSearchFindsRequestedProductsByNameAndAlias() {
+        val catalogue = foodCatalogue.flatMap(FoodCategory::products)
+        val expected = mapOf(
+            "пекинскую капусту" to "Пекинская капуста",
+            "капуста пекинская" to "Пекинская капуста",
+            "камбала" to "Камбала",
+            "семга" to "Лосось",
+            "фисташки" to "Фисташка",
+            "арахисовая паста" to "Арахис",
+            "кедровые орехи" to "Кедровый орех",
+            "перепелиные яйца" to "Перепелиное яйцо",
+            "драконий фрукт" to "Питахайя",
+            "лобстер" to "Омар",
+            "гребешки" to "Морской гребешок",
+        )
+
+        for ((query, name) in expected) {
+            assertTrue(query, catalogue.any { it.name == name && matchesCatalogueQuery(it, query) })
+        }
+        assertTrue(foodCatalogue.any { matchesCatalogueQuery(it.title, "морепродукты") })
+        assertTrue(matchesCatalogueQuery(AllergenGroup.TREE_NUTS.title, "орехи"))
+        assertEquals(catalogue.size, catalogue.map { foodProductKey(it.name) }.distinct().size)
+        assertEquals(AllergenGroup.PEANUT, matchingProduct("Арахис")?.allergen)
+        assertEquals(AllergenGroup.TREE_NUTS, matchingProduct("Фисташки")?.allergen)
+        assertEquals(AllergenGroup.CRUSTACEANS, matchingProduct("Лобстер")?.allergen)
+        assertEquals(AllergenGroup.MOLLUSKS, matchingProduct("Кальмар")?.allergen)
+    }
+
+    @Test fun addingAliasesPreservesOlderRecordsAndCountsTheProductOnlyOnce() {
+        val ingredients = listOf("Фисташка", "Фисташки")
+        val meal = event("Смесь орехов", firstDay, FoodObservation(ingredients, reaction = true))
+        val restored = TransferJson.decode(TransferJson.encode(listOf(meal), Profile())).events.single()
+        val traces = productObservations(listOf(restored, event("Пекинка", firstDay)))
+        val checklist = FoodChecklist(traces)
+
+        assertEquals(meal, restored)
+        assertEquals(listOf(meal), traces.getValue(foodProductKey("Фисташка")).events)
+        assertEquals(2, checklist.overall.tried)
+        assertEquals(1, checklist.allergens.tried)
+        assertEquals(0, checklist.own.total)
+        assertEquals(listOf("Фисташка"), enteredIngredients(ingredients.joinToString(", ")))
     }
 
     @Test fun repeatedMealsOnOneDateAndMixedDishesDoNotAdvanceSeparateTrials() {
@@ -57,7 +100,7 @@ class FoodObservationTest {
         assertEquals(FoodProgress(1, empty.ordinary.total), checklist.ordinary)
         assertEquals(FoodProgress(1, empty.allergens.total), checklist.allergens)
         assertEquals(FoodProgress(1, 1), checklist.own)
-        assertEquals(FoodProgress(1, 9), checklist.allergenGroups)
+        assertEquals(FoodProgress(1, AllergenGroup.entries.size), checklist.allergenGroups)
         assertEquals("Сумах", checklist.categories.last().products.single().name)
         assertEquals(FoodProgress(1, 1), checklist.progress(checklist.allergensByGroup.getValue(AllergenGroup.PEANUT)))
     }

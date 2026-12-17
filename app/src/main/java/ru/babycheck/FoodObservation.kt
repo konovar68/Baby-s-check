@@ -21,8 +21,9 @@ internal val addFoodObservations = object : Migration(4, 5) {
     }
 }
 
+// New catalogue aliases must not invalidate previously saved ingredient lists.
 internal fun FoodObservation.isValid() = ingredients.size <= 20 && ingredients.all { it.isNotBlank() && it.length <= 100 } &&
-    portion.length <= 160 && ingredients.distinctBy(::foodProductKey).size == ingredients.size
+    portion.length <= 160 && ingredients.distinctBy(::normalizedFood).size == ingredients.size
 
 internal fun encodeFoodObservation(observation: FoodObservation) = JSONObject()
     .put("ingredients", JSONArray(observation.ingredients))

@@ -97,6 +97,41 @@ class DiarySmokeTest {
         ui.onNodeWithTag("today-overview").assertIsDisplayed()
     }
 
+    @Test fun backClosesSearchBeforeReturningToToday() {
+        openSection("Дневник")
+        ui.onNodeWithText("Поиск по истории").performClick()
+
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("diary-timeline").assertIsDisplayed()
+
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("today-overview").assertIsDisplayed()
+    }
+
+    @Test fun marksOneToothAndRetainsItAfterRecreation() {
+        val dao = ui.activity.applicationContext.diaryStore.db.care()
+        val tooth = ToothPair.LOWER_CENTRAL.teeth.first()
+        val previous = runBlocking { dao.all().firstOrNull { it.id == tooth.id } }
+        try {
+            runBlocking { dao.delete(tooth.id) }
+            ui.onNodeWithContentDescription("Открыть меню").performClick()
+            ui.onNode(hasText("Зубы") and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithTag(tooth.id).performScrollTo().performClick()
+            ui.onNodeWithText("Обычно · 6–10 мес.").assertIsDisplayed()
+            ui.onNodeWithText("Сохранить").performClick()
+
+            val savedTooth = hasTestTag(tooth.id) and
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Дата отмечена")
+            ui.waitUntil(10_000) { ui.onAllNodes(savedTooth).fetchSemanticsNodes().isNotEmpty() }
+            ui.activityRule.scenario.recreate()
+            ui.waitUntil(10_000) { ui.onAllNodes(savedTooth).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            runBlocking {
+                if (previous == null) dao.delete(tooth.id) else dao.put(previous)
+            }
+        }
+    }
+
     private fun openSection(label: String) {
         val menu = ui.onNodeWithContentDescription("Открыть меню")
         if (menu.isDisplayed()) menu.performClick()

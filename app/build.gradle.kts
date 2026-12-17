@@ -20,7 +20,7 @@ val verifyReleaseSigning by tasks.registering {
 android {
     namespace = "ru.babycheck"
     compileSdk = 35
-    defaultConfig { applicationId = "ru.babycheck"; minSdk = 26; targetSdk = 35; versionCode = 20; versionName = "0.3.14"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "ru.babycheck"; minSdk = 26; targetSdk = 35; versionCode = 23; versionName = "0.3.17"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("release") {
             storeFile = signingEnvironment["ANDROID_KEYSTORE_PATH"]?.takeIf { it.isNotBlank() }?.let { file(it) }

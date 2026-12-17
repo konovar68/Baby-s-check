@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -13,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -63,7 +65,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             BabyDiaryTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Diary(diaryStore, transferDraft, medicalDraft, widgetRequest) { widgetRequest = null }
+                    Diary(diaryStore, transferDraft, medicalDraft, widgetRequest, minimize = { moveTaskToBack(true) }) {
+                        widgetRequest = null
+                    }
                 }
             }
         }
@@ -100,7 +104,14 @@ private class WidgetRequest(val kind: String?, val plannerDay: String? = null)
 
 @android.annotation.SuppressLint("ApplySharedPref")
 @Composable
-private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: MedicalDraft, widgetRequest: WidgetRequest?, clearWidgetRequest: () -> Unit) {
+private fun Diary(
+    store: DiaryStore,
+    draft: TransferDraft,
+    medicalDraft: MedicalDraft,
+    widgetRequest: WidgetRequest?,
+    minimize: () -> Unit,
+    clearWidgetRequest: () -> Unit,
+) {
     val context = LocalContext.current
     val db = store.db
     val prefs = store.prefs
@@ -149,8 +160,52 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
     var timerKind by remember { mutableStateOf(prefs.getString("timerKind", SLEEP) ?: SLEEP) }
     var timerSide by remember { mutableStateOf(prefs.getString("timerSide", LEFT) ?: LEFT) }
     var error by remember { mutableStateOf<String?>(null) }
+    val backNavigation = remember { DiaryBackNavigation() }
+    var backHint by remember { mutableStateOf<Toast?>(null) }
+    fun cancelBackHint() {
+        backHint?.cancel()
+        backHint = null
+    }
+    fun resetBackNavigation() {
+        backNavigation.reset()
+        cancelBackHint()
+    }
+    fun selectScreen(screen: DiaryScreen) {
+        resetBackNavigation()
+        tab = screen
+    }
+    LifecycleStartEffect(Unit) { onStopOrDispose { resetBackNavigation() } }
+    fun openProfileEditor() {
+        resetBackNavigation()
+        showProfile = true
+    }
+    fun saveCareItem(item: CareItem) {
+        scope.launch {
+            try {
+                db.care().put(item)
+                if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Не удалось сохранить запись"
+            }
+        }
+    }
+    fun deleteCareItem(item: CareItem) {
+        scope.launch {
+            try {
+                db.care().delete(item.id)
+                if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Не удалось удалить запись"
+            }
+        }
+    }
     fun notify(message: String) { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
     fun openNewEvent(kind: String, onDay: LocalDate, detail: String = "") {
+        resetBackNavigation()
         editor = null
         editorKind = kind
         editorDetail = detail
@@ -159,6 +214,7 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
         showEditor = true
     }
     fun editEvent(event: Event) {
+        resetBackNavigation()
         editor = event
         editorVersion++
         showEditor = true
@@ -173,7 +229,7 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
     LaunchedEffect(widgetRequest) {
         if (widgetRequest != null) {
             openPlannerDay = widgetRequest.plannerDay
-            tab = if (widgetRequest.plannerDay == null) DiaryScreen.TODAY else DiaryScreen.PLANS
+            selectScreen(if (widgetRequest.plannerDay == null) DiaryScreen.TODAY else DiaryScreen.PLANS)
             showReminders = false
             showStoolCalendar = false
             widgetRequest.kind?.let { openNewEvent(it, LocalDate.now()) }
@@ -316,9 +372,34 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
             }.joinToString(" ")
         }
     }
+    BackHandler {
+        if (tab == DiaryScreen.TODAY && showStoolCalendar) {
+            resetBackNavigation()
+            showStoolCalendar = false
+        } else if (tab == DiaryScreen.DIARY && showHistorySearch) {
+            resetBackNavigation()
+            showHistorySearch = false
+        } else {
+            when (backNavigation.press(tab == DiaryScreen.TODAY, SystemClock.elapsedRealtime())) {
+                DiaryBackAction.TODAY -> tab = DiaryScreen.TODAY
+                DiaryBackAction.SHOW_HINT -> {
+                    cancelBackHint()
+                    backHint = Toast.makeText(context, "Нажмите «Назад» ещё раз, чтобы свернуть приложение", Toast.LENGTH_SHORT)
+                        .also { it.show() }
+                }
+                DiaryBackAction.MINIMIZE -> {
+                    cancelBackHint()
+                    minimize()
+                }
+            }
+        }
+    }
     DiaryChrome(
-        tab, profile.name, profileAge, busy, select = { tab = it }, openProfile = { showProfile = true },
-        openReminders = if (tab == DiaryScreen.TODAY && !showStoolCalendar) ({ showReminders = true }) else null,
+        tab, profile.name, profileAge, busy, select = ::selectScreen, onMenuOpened = ::resetBackNavigation,
+        openProfile = ::openProfileEditor,
+        openReminders = if (tab == DiaryScreen.TODAY && !showStoolCalendar) {
+            { resetBackNavigation(); showReminders = true }
+        } else null,
     ) {
         when (tab) {
             DiaryScreen.TODAY -> {
@@ -330,7 +411,6 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
                 }
                 val lastStool = remember(recorded, today, zone) { lastStoolLabel(recorded.firstOrNull(), today, zone) }
                 if (showStoolCalendar) {
-                    BackHandler { showStoolCalendar = false }
                     StoolCalendar(
                         recorded, today, zone, lastStool, busy,
                         close = { showStoolCalendar = false },
@@ -350,18 +430,18 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
                     }
                     TodayView(summary, now, busy, profile.name, profileAge, activeTimer != null,
                         addEvent = { openNewEvent(it, today) }, editEvent = ::editEvent,
-                        quickSleep = { quickTimedKind = SLEEP }, quickFeeding = { showFeedingTypes = true },
-                        lastStool = lastStool, openStoolCalendar = { showStoolCalendar = true },
+                        quickSleep = { resetBackNavigation(); quickTimedKind = SLEEP },
+                        quickFeeding = { resetBackNavigation(); showFeedingTypes = true },
+                        lastStool = lastStool, openStoolCalendar = { resetBackNavigation(); showStoolCalendar = true },
                         wake = wake, sleeping = sleeping,
                         nextPlan = nextPlan, openPlanner = {
                             openPlannerDay = nextPlan?.day ?: today.toString()
-                            tab = DiaryScreen.PLANS
+                            selectScreen(DiaryScreen.PLANS)
                         },
-                        latestMedicine = latestMedicine, openWellbeing = { tab = DiaryScreen.WELLBEING }, timerCard = timerCard)
+                        latestMedicine = latestMedicine, openWellbeing = { selectScreen(DiaryScreen.WELLBEING) }, timerCard = timerCard)
                 }
             }
             DiaryScreen.DIARY -> if (showHistorySearch) {
-                BackHandler { showHistorySearch = false }
                 DiarySearchView(
                     all, busy, edit = ::editEvent, delete = { deleting = it },
                     close = { showHistorySearch = false }, modifier = Modifier.weight(1f).imePadding(),
@@ -426,24 +506,15 @@ private fun Diary(store: DiaryStore, draft: TransferDraft, medicalDraft: Medical
             DiaryScreen.MEDICAL -> MedicalHistory(
                 medicalRecords, db, medicalDraft, today, busy || loadedMedical == null, modifier = Modifier.weight(1f),
             )
+            DiaryScreen.TEETH -> TeethScreen(
+                careItems, profile, today, busy || loadedCare == null,
+                save = ::saveCareItem, delete = ::deleteCareItem, openProfile = ::openProfileEditor,
+                modifier = Modifier.weight(1f),
+            )
             DiaryScreen.PLANS -> CareView(
                 careItems, today, profile, busy || loadedCare == null,
-                save = { item -> scope.launch {
-                    try {
-                        db.care().put(item)
-                        if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
-                    }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { error = "Не удалось сохранить запись" }
-                } },
-                delete = { item -> scope.launch {
-                    try {
-                        db.care().delete(item.id)
-                        if (item.kind == CARE_APPOINTMENT) context.plannerNotifications.changed(item.id)
-                    }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { error = "Не удалось удалить запись" }
-                } },
+                save = ::saveCareItem,
+                delete = ::deleteCareItem,
                 medicineKit = { modifier ->
                     val weight = remember(all, now / MINUTE_MS) { latestRecordedWeight(all, System.currentTimeMillis()) }
                     MedicineKit(

@@ -23,6 +23,7 @@ internal enum class DiaryScreen(val label: String, val glyph: DiaryGlyph, val ti
     PLANS("Планы", DiaryGlyph.CALENDAR, Peach),
     WELLBEING("Самочувствие", DiaryGlyph.HEART, Rose),
     MEDICAL("Медкарта", DiaryGlyph.BOOK, Sky),
+    TEETH("Зубы", DiaryGlyph.TOOTH, Mint),
     FOOD("Прикорм", DiaryGlyph.FOOD, Butter),
     ADVICE("Советы", DiaryGlyph.SPARK, Sky),
     DATA("Данные", DiaryGlyph.ARCHIVE, Lilac),
@@ -36,6 +37,7 @@ internal fun DiaryChrome(
     profileAge: String?,
     busy: Boolean,
     select: (DiaryScreen) -> Unit,
+    onMenuOpened: () -> Unit,
     openProfile: () -> Unit,
     openReminders: (() -> Unit)?,
     body: @Composable ColumnScope.() -> Unit,
@@ -77,7 +79,14 @@ internal fun DiaryChrome(
                     }
                 },
             ) {
-                DiaryPage(Modifier.fillMaxSize(), screen, busy, { scope.launch { drawer.open() } }, openProfile, openReminders, body)
+                DiaryPage(
+                    Modifier.fillMaxSize(), screen, busy,
+                    openMenu = {
+                        onMenuOpened()
+                        scope.launch { drawer.open() }
+                    },
+                    openProfile, openReminders, body,
+                )
             }
         }
     }

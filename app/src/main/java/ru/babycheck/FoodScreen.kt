@@ -3,6 +3,7 @@ package ru.babycheck
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -60,7 +63,7 @@ internal fun FoodScreen(
             FoodTab.PRODUCTS -> ProductChecklist(
                 checklist, traces, busy, open = { opened = it }, mark = { add(today, it) }, modifier = Modifier.weight(1f).imePadding(),
             )
-            FoodTab.ALLERGENS -> AllergenChecklist(checklist, traces, busy, { opened = it }, Modifier.weight(1f))
+            FoodTab.ALLERGENS -> AllergenChecklist(checklist, traces, busy, { opened = it }, Modifier.weight(1f).imePadding())
             FoodTab.CALENDAR -> FoodCalendar(foods, day, today, busy, { calendarDay = it.toEpochDay() }, edit, delete, Modifier.weight(1f))
             FoodTab.HISTORY -> FoodHistoryView(foods, busy, edit, delete, Modifier.weight(1f).imePadding())
         }
@@ -90,24 +93,27 @@ private fun ProductChecklist(
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var showCategories by remember { mutableStateOf(false) }
-    val activeCategory = category?.takeIf { title -> checklist.categories.any { it.title == title } }
-    val visible = checklist.categories.filter { activeCategory == null || it.title == activeCategory }.mapNotNull { group ->
-        val found = group.products.filter { matchesCatalogueQuery(it, query) }
-        if (found.isEmpty()) null else group to found
+    val searching = query.isNotBlank()
+    val activeCategory = category?.takeIf { title -> !searching && checklist.categories.any { it.title == title } }
+    val visible = remember(checklist, activeCategory, query) {
+        checklist.categories.filter { activeCategory == null || it.title == activeCategory }.mapNotNull { group ->
+            val found = if (!searching || matchesCatalogueQuery(group.title, query)) group.products
+                else group.products.filter { matchesCatalogueQuery(it, query) }
+            if (found.isEmpty()) null else group to found
+        }
     }
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-        item {
-            ChecklistSummary(checklist)
-        }
-        item {
-            OutlinedTextField(query, { query = it.take(100) }, singleLine = true,
-                label = { Text("Найти продукт") }, modifier = Modifier.fillMaxWidth())
-            Box {
-                TextButton(onClick = { showCategories = true }) { Text(activeCategory ?: "Все категории") }
-                DropdownMenu(showCategories, { showCategories = false }, modifier = Modifier.heightIn(max = 400.dp)) {
-                    DropdownMenuItem(text = { Text("Все категории") }, onClick = { category = null; showCategories = false })
-                    checklist.categories.forEach { group ->
-                        DropdownMenuItem(text = { Text(group.title) }, onClick = { category = group.title; showCategories = false })
+        item(key = "search") { FoodCatalogueSearch(query, { query = it }, "Найти продукт") }
+        if (!searching) {
+            item(key = "summary") { ChecklistSummary(checklist) }
+            item(key = "filter") {
+                Box {
+                    TextButton(onClick = { showCategories = true }) { Text(activeCategory ?: "Все категории") }
+                    DropdownMenu(showCategories, { showCategories = false }, modifier = Modifier.heightIn(max = 400.dp)) {
+                        DropdownMenuItem(text = { Text("Все категории") }, onClick = { category = null; showCategories = false })
+                        checklist.categories.forEach { group ->
+                            DropdownMenuItem(text = { Text(group.title) }, onClick = { category = group.title; showCategories = false })
+                        }
                     }
                 }
             }
@@ -126,6 +132,20 @@ private fun ProductChecklist(
 }
 
 @Composable
+private fun FoodCatalogueSearch(query: String, onQuery: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        query, { onQuery(it.take(100)) }, singleLine = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onQuery("") }, modifier = Modifier.semantics { contentDescription = "Очистить поиск" }) {
+                    DiaryIcon(DiaryGlyph.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else null,
+    )
+}
+
+@Composable
 private fun AllergenChecklist(
     checklist: FoodChecklist,
     traces: Map<String, ProductObservations>,
@@ -134,32 +154,44 @@ private fun AllergenChecklist(
     modifier: Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf<AllergenGroup?>(null) }
-    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val searching = query.isNotBlank()
+    val visible = remember(checklist, query) {
+        AllergenGroup.entries.mapNotNull { group ->
+            val products = checklist.allergensByGroup[group].orEmpty()
+            val found = if (!searching || matchesCatalogueQuery(group.title, query)) products
+                else products.filter { matchesCatalogueQuery(it, query) }
+            if (found.isEmpty()) null else group to found
+        }
+    }
     val zone = ZoneId.systemDefault()
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-        item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Peach.surface)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Аллергены", style = MaterialTheme.typography.titleLarge)
-                    FoodProgressLine("Продукты с отметками", checklist.allergens, Peach.ink)
-                    FoodProgressLine("Группы с отметками", checklist.allergenGroups, Peach.ink)
+        item(key = "search") { FoodCatalogueSearch(query, { query = it }, "Найти аллерген") }
+        if (!searching) {
+            item(key = "summary") {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Peach.surface)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Аллергены", style = MaterialTheme.typography.titleLarge)
+                        FoodProgressLine("Продукты с отметками", checklist.allergens, Peach.ink)
+                        FoodProgressLine("Группы с отметками", checklist.allergenGroups, Peach.ink)
+                    }
                 }
             }
+            item(key = "instructions") {
+                Text("Для каждого продукта есть три отметки о пробах и четвёртая для повторного наблюдения. Шаги заполняются по фактическим датам.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
-        item {
-            Text("Для каждого продукта есть три отметки о пробах и четвёртая для повторного наблюдения. Шаги заполняются по фактическим датам.",
-                style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies"))
-                try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { }
-            }) { Text("Источник списка · FDA") }
-        }
-        AllergenGroup.entries.forEach { group ->
-            val products = checklist.allergensByGroup[group].orEmpty()
+        if (visible.isEmpty()) item { Text("Подходящих аллергенов нет") }
+        visible.forEach { (group, shownProducts) ->
+            val showProducts = searching || expanded == group
             item(key = "allergen:${group.name}") {
-                val progress = checklist.progress(products)
-                Card(onClick = { expanded = if (expanded == group) null else group }, modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = if (expanded == group) Lilac.surface else MaterialTheme.colorScheme.surfaceContainerLow)) {
+                val progress = checklist.progress(checklist.allergensByGroup.getValue(group))
+                val groupClick = if (searching) Modifier else Modifier.clickable(role = Role.Button) {
+                    expanded = if (showProducts) null else group
+                }
+                Card(modifier = Modifier.fillMaxWidth().then(groupClick),
+                    colors = CardDefaults.cardColors(containerColor = if (showProducts) Lilac.surface else MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(group.emoji, style = MaterialTheme.typography.headlineSmall)
                         Column(Modifier.weight(1f)) {
@@ -167,12 +199,12 @@ private fun AllergenChecklist(
                             Text("Попробовали · ${progress.tried} из ${progress.total}",
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        DiaryIcon(DiaryGlyph.CHEVRON, Lilac.ink)
+                        if (!searching) DiaryIcon(DiaryGlyph.CHEVRON, Lilac.ink)
                     }
                 }
             }
-            if (expanded == group) {
-                items(products, key = { "allergen-product:${foodProductKey(it.name)}" }) { product ->
+            if (showProducts) {
+                items(shownProducts, key = { "allergen-product:${foodProductKey(it.name)}" }) { product ->
                     val trace = traces[foodProductKey(product.name)]
                     val count = trace?.individualDays(zone).orEmpty().size
                     val summary = if (count == 4 && trace?.reaction == false) "🎉 Четыре наблюдения записаны"
@@ -181,7 +213,20 @@ private fun AllergenChecklist(
                 }
             }
         }
+        if (!searching) item(key = "sources") {
+            AllergenSource("Девять групп · FDA", "https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies")
+            AllergenSource("Моллюски · перечень ЕС", "https://eur-lex.europa.eu/eli/reg/2011/1169/oj/eng")
+        }
     }
+}
+
+@Composable
+private fun AllergenSource(label: String, url: String) {
+    val context = LocalContext.current
+    TextButton(onClick = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { }
+    }) { Text(label) }
 }
 
 @Composable
