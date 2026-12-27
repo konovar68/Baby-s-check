@@ -64,6 +64,8 @@ internal fun DiaryDataCard(
             title = { Text("Что нового в дневнике") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.20 · Свои продукты", style = MaterialTheme.typography.titleMedium)
+                    Text("В разделе «Прикорм» добавьте свой продукт заранее или сразу запишите пробу. Название можно перенести из поиска.")
                     Text("0.3.19 · Дневной режим", style = MaterialTheme.typography.titleMedium)
                     Text("На экранах «Сегодня» и «Графики» дневные сны и бодрствование считаются с подъёма. С экрана «Сегодня» можно добавить таймер сна на рабочий стол.")
                     Text("0.3.18 · Данные", style = MaterialTheme.typography.titleMedium)

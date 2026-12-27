@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -48,6 +49,29 @@ class InsightsUiTest {
         ui.onNodeWithText("За сутки · с 00:00").assertExists()
         ui.onNodeWithText("Уточнить").performScrollTo().performClick()
         ui.onNodeWithText("Границы дня").assertIsDisplayed()
+    }
+
+    @Test fun unknownFoodCanBeSavedFromSearchBeforeAnyMeal() {
+        val saved = mutableStateOf(emptyList<String>())
+        val recorded = mutableListOf<String>()
+        ui.setContent {
+            MaterialTheme {
+                FoodScreen(emptyList(), LocalDate.now(), busy = false, customFoods = saved.value,
+                    saveCustomFoods = { saved.value = it }, add = { _, food -> recorded.add(food) },
+                    edit = {}, delete = {})
+            }
+        }
+        ui.onNodeWithText("Найти продукт").performTextInput("Кервель")
+        ui.onNodeWithText("＋ Добавить свой продукт").performClick()
+        ui.onNode(hasSetTextAction() and hasText("Кервель") and hasAnyAncestor(isDialog())).assertExists()
+        ui.onNodeWithText("Добавить").performClick()
+        ui.runOnIdle {
+            check(saved.value == listOf("Кервель"))
+            check(recorded.isEmpty())
+        }
+        ui.onNodeWithText("0 из 1").performScrollTo().assertIsDisplayed()
+        ui.onNode(isToggleable()).performScrollTo().performClick()
+        ui.runOnIdle { check(recorded.single() == "Кервель") }
     }
 
     @Test fun foodHistorySearchAndExpandShowsSavedReaction() {

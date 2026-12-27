@@ -51,6 +51,7 @@ data class Transfer(
     val care: List<CareItem> = emptyList(),
     val medicines: List<MedicineItem> = emptyList(),
     val medical: List<MedicalBackupRecord> = emptyList(),
+    val customFoods: List<String> = emptyList(),
 )
 data class ImportPlan(val added: List<Event>, val changed: List<Event>, val skipped: Int)
 fun planImport(existing: List<Event>, incoming: List<Event>, update: Boolean): ImportPlan {
@@ -62,7 +63,7 @@ fun planImport(existing: List<Event>, incoming: List<Event>, update: Boolean): I
 object TransferJson {
     fun encode(
         events: List<Event>, profile: Profile, care: List<CareItem> = emptyList(), medicines: List<MedicineItem> = emptyList(),
-        medical: List<MedicalBackupRecord> = emptyList(),
+        medical: List<MedicalBackupRecord> = emptyList(), customFoods: List<String> = emptyList(),
     ): String = JSONObject().apply {
         put("format", "baby-check"); put("version", 1)
         put("profile", JSONObject().put("name", profile.name).put("birthday", profile.birthday))
@@ -75,6 +76,7 @@ object TransferJson {
         if (care.isNotEmpty()) put("care", encodeCare(care))
         if (medicines.isNotEmpty()) put("medicines", encodeMedicines(medicines))
         if (medical.isNotEmpty()) put("medical", encodeMedicalRecords(medical))
+        if (customFoods.isNotEmpty()) put("customFoods", JSONArray(customFoods))
     }.toString(2)
     fun decode(text: String): Transfer = decode(JSONObject(text))
 
@@ -113,6 +115,15 @@ object TransferJson {
         val care = if (root.has("care")) decodeCare(root.getJSONArray("care")) else emptyList()
         val medicines = if (root.has("medicines")) decodeMedicines(root.getJSONArray("medicines")) else emptyList()
         val medical = if (root.has("medical")) decodeMedicalRecords(root.getJSONArray("medical")) else emptyList()
-        return Transfer(events, profile, care, medicines, medical)
+        val customFoods = if (root.has("customFoods")) {
+            val names = root.getJSONArray("customFoods")
+            require(names.length() <= 100_000) { "Слишком много продуктов" }
+            customFoodNames(List(names.length()) { i ->
+                val name = names.get(i)
+                require(name is String && name.isNotBlank() && name.length <= 100) { "Некорректное название продукта" }
+                name
+            })
+        } else emptyList()
+        return Transfer(events, profile, care, medicines, medical, customFoods)
     }
 }

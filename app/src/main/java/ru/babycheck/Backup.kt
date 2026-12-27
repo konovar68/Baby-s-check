@@ -41,11 +41,11 @@ internal sealed interface BackupDocument {
 internal fun encryptBackup(
     events: List<Event>, profile: Profile, password: CharArray,
     care: List<CareItem> = emptyList(), medicines: List<MedicineItem> = emptyList(),
-    medical: List<MedicalBackupRecord> = emptyList(),
+    medical: List<MedicalBackupRecord> = emptyList(), customFoods: List<String> = emptyList(),
 ): String {
     require(password.size in 8..256) { "Пароль должен содержать от 8 до 256 символов" }
     require(events.size <= 100_000) { "Слишком много записей для одной копии" }
-    val clear = TransferJson.encode(events, profile, care, medicines, medical).toByteArray(Charsets.UTF_8)
+    val clear = TransferJson.encode(events, profile, care, medicines, medical, customFoods).toByteArray(Charsets.UTF_8)
     val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
     val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
     val ciphertext = try {

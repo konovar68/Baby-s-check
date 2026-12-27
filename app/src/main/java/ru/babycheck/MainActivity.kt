@@ -149,6 +149,13 @@ private fun Diary(
     var deleting by remember { mutableStateOf<Event?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var update by rememberSaveable { mutableStateOf(false) }
+    var customFoods by remember(prefs) {
+        mutableStateOf(customFoodNames(prefs.getStringSet("customFoods", emptySet()).orEmpty()))
+    }
+    fun saveCustomFoods(names: List<String>) {
+        customFoods = customFoodNames(names)
+        prefs.edit().putStringSet("customFoods", customFoods.toSet()).apply()
+    }
     var lastImport by remember(prefs) { mutableStateOf(prefs.getString(IMPORT_RECEIPT, null)) }
     var restoreProfile by rememberSaveable { mutableStateOf(false) }
     var showBackupPassword by rememberSaveable { mutableStateOf(false) }
@@ -331,7 +338,7 @@ private fun Diary(
                         val selected = if (onlyDay) events.filter { diaryDate(it.start).toLocalDate() == selectedDay } else events
                         if (csv) TransferCsv.encode(selected, savedProfile)
                         else if (onlyDay) TransferJson.encode(selected, savedProfile)
-                        else TransferJson.encode(selected, savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup())
+                        else TransferJson.encode(selected, savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup(), customFoods)
                             .also { require(it.toByteArray(Charsets.UTF_8).size <= JSON_LIMIT) { "Копия превышает 20 МБ" } }
                     }
                 }
@@ -505,7 +512,8 @@ private fun Diary(
                 Spacer(Modifier.height(24.dp))
             }
             DiaryScreen.FOOD -> FoodScreen(
-                all, today, busy, add = { foodDay, product -> openNewEvent(SOLIDS, foodDay, product) },
+                all, today, busy, customFoods = customFoods, saveCustomFoods = ::saveCustomFoods,
+                add = { foodDay, product -> openNewEvent(SOLIDS, foodDay, product) },
                 edit = ::editEvent, delete = { deleting = it }, modifier = Modifier.weight(1f),
             )
             DiaryScreen.WELLBEING -> WellbeingView(
@@ -631,9 +639,9 @@ private fun Diary(
                 try {
                     draft.pendingExport = withContext(Dispatchers.IO) {
                         val backup = db.withTransaction {
-                            Transfer(db.events().all(), savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup())
+                            Transfer(db.events().all(), savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup(), customFoods)
                         }
-                        encryptBackup(backup.events, savedProfile, password, backup.care, backup.medicines, backup.medical)
+                        encryptBackup(backup.events, savedProfile, password, backup.care, backup.medicines, backup.medical, backup.customFoods)
                     }
                     exporter.launch("baby-check-protected-${LocalDate.now()}.json")
                     showBackupPassword = false
@@ -683,9 +691,11 @@ private fun Diary(
                 error = "Не удалось проверить записи медкарты в копии."
             }
         }
+        val mergedFoods = remember(customFoods, incoming) { customFoodNames(customFoods + incoming.customFoods) }
+        val addedFoods = mergedFoods.size - customFoods.size
         RestorePreviewDialog(incoming, plan, carePlan, medicinePlan, medicalPlan, update, restoreProfile,
             busy || loadedEvents == null || loadedCare == null || loadedMedicines == null || medicalPlan == null,
-            onUpdate = { update = it }, onRestoreProfile = { restoreProfile = it }, dismiss = { draft.preview = null }) {
+            addedFoods = addedFoods, onUpdate = { update = it }, onRestoreProfile = { restoreProfile = it }, dismiss = { draft.preview = null }) {
             busy = true
             val applyUpdate = update
             val applyProfile = restoreProfile
@@ -709,7 +719,7 @@ private fun Diary(
                         ) withContext(Dispatchers.IO) {
                             val temp = File(context.filesDir, "before-import.tmp")
                             try {
-                                val previous = TransferJson.encode(current, previousProfile, currentCare, currentMedicines, db.medicalBackup())
+                                val previous = TransferJson.encode(current, previousProfile, currentCare, currentMedicines, db.medicalBackup(), customFoods)
                                 require(previous.toByteArray(Charsets.UTF_8).size <= JSON_LIMIT) { "Копия до импорта превышает 20 МБ" }
                                 temp.writeText(previous)
                                 check(temp.renameTo(File(context.filesDir, "before-import.json"))) { "Не удалось сохранить резервную копию" }
@@ -727,8 +737,10 @@ private fun Diary(
                         ImportCounts(incoming.events.size, freshPlan.added.size, freshPlan.changed.size) +
                             ImportCounts(incoming.care.size, freshCare.added, freshCare.changed) +
                             ImportCounts(incoming.medicines.size, freshMedicines.added, freshMedicines.changed) +
-                            ImportCounts(incoming.medical.size, freshMedical.added, freshMedical.changed)
+                            ImportCounts(incoming.medical.size, freshMedical.added, freshMedical.changed) +
+                            ImportCounts(incoming.customFoods.size, addedFoods, 0)
                     }
+                    if (addedFoods > 0) saveCustomFoods(mergedFoods)
                     if (applyProfile) {
                         val restored = incoming.profile
                         prefs.edit().putString("name", restored.name).putString("birthday", restored.birthday).commit()

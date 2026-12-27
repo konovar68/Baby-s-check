@@ -106,6 +106,7 @@ internal fun RestorePreviewDialog(
     update: Boolean,
     restoreProfile: Boolean,
     busy: Boolean,
+    addedFoods: Int,
     onUpdate: (Boolean) -> Unit,
     onRestoreProfile: (Boolean) -> Unit,
     dismiss: () -> Unit,
@@ -135,6 +136,7 @@ internal fun RestorePreviewDialog(
                     Text("Добавится · ${plan.added.size}")
                     Text("Обновится · ${plan.changed.size}")
                     Text("Будет пропущено · ${plan.skipped}")
+                    if (incoming.customFoods.isNotEmpty()) Text("Свои продукты · добавится $addedFoods")
                     if (incoming.care.isNotEmpty()) {
                         val skippedCare = incoming.care.size - carePlan.added - carePlan.changed
                         Text("Планы и зубы — новых ${carePlan.added}, обновлений ${carePlan.changed}, пропусков $skippedCare")
@@ -171,7 +173,7 @@ internal fun RestorePreviewDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !busy && (restoreProfile || plan.added.isNotEmpty() || plan.changed.isNotEmpty() ||
+                enabled = !busy && (restoreProfile || addedFoods > 0 || plan.added.isNotEmpty() || plan.changed.isNotEmpty() ||
                     carePlan.writes.isNotEmpty() || medicinePlan.writes.isNotEmpty() || medicalPlan?.writes?.isNotEmpty() == true),
                 onClick = apply,
             ) { Text("Применить") }
