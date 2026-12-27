@@ -422,6 +422,14 @@ private fun Diary(
                 } else {
                     val summary = remember(all, now / 60_000, today, zone) { todaySummary(all, System.currentTimeMillis(), zone) }
                     val sleeping = activeTimer?.kind == SLEEP
+                    val liveSleep = activeTimer?.takeIf { it.kind == SLEEP }?.start
+                    val intervals = remember(all, now / MINUTE_MS) {
+                        val cutoff = System.currentTimeMillis()
+                        sleepIntervals(all.filter { it.end != null && it.end <= cutoff }, Long.MIN_VALUE, Long.MAX_VALUE)
+                    }
+                    val rhythm = remember(intervals, today, zone, liveSleep, now / MINUTE_MS, liveSleep != null && liveSleep < now) {
+                        dayRhythm(intervals, today, now, zone, liveSleep)
+                    }
                     val wake = remember(all, now / MINUTE_MS, sleeping, reminderSettings.wake) {
                         predictWake(all, System.currentTimeMillis(), sleeping, reminderSettings.wake)
                     }
@@ -429,7 +437,7 @@ private fun Diary(
                     val latestMedicine = remember(all, now / MINUTE_MS) {
                         all.firstOrNull { it.kind == MEDICINE_GIVEN && it.start <= now }
                     }
-                    TodayView(summary, now, busy, profile.name, profileAge, activeTimer != null,
+                    TodayView(summary, rhythm, zone, now, busy, profile.name, profileAge, activeTimer != null,
                         addEvent = { openNewEvent(it, today) }, editEvent = ::editEvent,
                         quickSleep = { resetBackNavigation(); quickTimedKind = SLEEP },
                         quickFeeding = { resetBackNavigation(); showFeedingTypes = true },
@@ -458,7 +466,7 @@ private fun Diary(
                 val visibleEntries = remember(entries, diaryKind) {
                     diaryKind?.let { kind -> entries.filter { it.kind == kind } } ?: entries
                 }
-                Text("Сон: ${diaryDuration(sleep)} · Кормлений: ${entries.count { it.kind in feedingKinds }} · Подгузников: ${entries.count { it.kind == DIAPER }}", style = MaterialTheme.typography.bodySmall)
+                Text("Сон за сутки: ${diaryDuration(sleep)} · Кормлений: ${entries.count { it.kind in feedingKinds }} · Подгузников: ${entries.count { it.kind == DIAPER }}", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("diary-timeline"), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     item { timerCard() }
                     item {

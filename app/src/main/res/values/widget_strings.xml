@@ -20,4 +20,6 @@
     <string name="widget_formula">Смесь</string>
     <string name="widget_solids">Прикорм</string>
     <string name="widget_timer_error">Не удалось изменить таймер. Попробуйте ещё раз.</string>
+    <string name="widget_timer_title">Таймер сна</string>
+    <string name="widget_timer_description">Одно нажатие запускает сон, следующее сохраняет запись в дневнике.</string>
 </resources>

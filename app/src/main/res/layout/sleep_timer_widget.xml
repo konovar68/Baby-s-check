@@ -1,0 +1,33 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="7dp"
+    android:gravity="center">
+
+    <TextView
+        android:id="@+id/widget_title"
+        style="@style/DiaryWidgetTitle"
+        android:gravity="center"
+        android:text="@string/widget_timer_title"
+        android:textSize="14sp"
+        android:ellipsize="end" />
+
+    <Chronometer
+        android:id="@+id/widget_clock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="#20463E"
+        android:textStyle="bold"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_action"
+        style="@style/DiaryWidgetButton"
+        android:layout_marginTop="4dp"
+        android:text="@string/widget_start_sleep" />
+</LinearLayout>

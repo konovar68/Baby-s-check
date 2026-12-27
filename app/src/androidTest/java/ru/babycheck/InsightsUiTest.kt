@@ -33,6 +33,23 @@ class InsightsUiTest {
         ui.onNodeWithText("30 дней").performScrollTo().performClick()
         ui.onNodeWithText("Среднее включает все 30 дней. Нулевой столбец означает отсутствие записанного сна.").assertExists()
     }
+    @Test fun daytimeAndFullDayAreBothVisible() {
+        val midnight = LocalDate.of(2026, 12, 11).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        fun at(hour: Int) = midnight + hour * 60L * MINUTE_MS
+        val events = listOf(Event(kind = SLEEP, start = at(-3), end = at(6)), Event(kind = SLEEP, start = at(8), end = at(11)))
+        ui.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) { SleepChart(events, at(13)) }
+            }
+        }
+        val daytime = hasAnyAncestor(hasTestTag("daytime-card"))
+        ui.onNode(daytime and hasText("4 ч 0 мин")).assertExists()
+        ui.onNode(daytime and hasText("3 ч 0 мин")).assertExists()
+        ui.onNodeWithText("За сутки · с 00:00").assertExists()
+        ui.onNodeWithText("Уточнить").performScrollTo().performClick()
+        ui.onNodeWithText("Границы дня").assertIsDisplayed()
+    }
+
     @Test fun foodHistorySearchAndExpandShowsSavedReaction() {
         val events = listOf(Event(kind="Прикорм",start=1,detail="Кабачок",note="Без реакции"),Event(kind="Прикорм",start=2,detail="Яблоко",note="Наблюдение"))
         ui.setContent { MaterialTheme { FoodHistoryView(events, busy = false, edit = {}, delete = {}) } }

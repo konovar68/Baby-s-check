@@ -30,6 +30,7 @@ private const val FINISH = "ru.babycheck.widget.FINISH"
 
 class FeedingWidget : DiaryWidgetProvider()
 class SleepWidget : DiaryWidgetProvider()
+class SleepTimerWidget : DiaryWidgetProvider()
 
 abstract class DiaryWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -82,7 +83,8 @@ internal suspend fun refreshDiaryWidgets(context: Context) = withContext(Dispatc
             val manager = AppWidgetManager.getInstance(context)
             val feedingIds = manager.getAppWidgetIds(ComponentName(context, FeedingWidget::class.java))
             val sleepIds = manager.getAppWidgetIds(ComponentName(context, SleepWidget::class.java))
-            if (feedingIds.isEmpty() && sleepIds.isEmpty()) return@withLock
+            val compactIds = manager.getAppWidgetIds(ComponentName(context, SleepTimerWidget::class.java))
+            if (feedingIds.isEmpty() && sleepIds.isEmpty() && compactIds.isEmpty()) return@withLock
 
             val store = context.diaryStore
             val timer = store.timer.value
@@ -90,6 +92,9 @@ internal suspend fun refreshDiaryWidgets(context: Context) = withContext(Dispatc
             if (feedingIds.isNotEmpty()) {
                 val latest = if (timer == null) store.db.events().latestFeeding(now) else null
                 manager.updateAppWidget(feedingIds, renderWidget(context, true, timer, latest, now))
+            }
+            if (compactIds.isNotEmpty()) {
+                manager.updateAppWidget(compactIds, renderSleepTimer(context, timer, now))
             }
             if (sleepIds.isNotEmpty()) {
                 val latest = if (timer == null) store.db.events().latestSleep(now) else null
@@ -100,6 +105,29 @@ internal suspend fun refreshDiaryWidgets(context: Context) = withContext(Dispatc
         if (e is CancellationException) throw e
         Log.w("DiaryWidgets", "Could not render widgets", e)
     }
+}
+
+internal fun renderSleepTimer(context: Context, timer: DiaryTimer?, now: Long): RemoteViews {
+    val provider = SleepTimerWidget::class.java
+    val sleeping = timer?.kind == SLEEP
+    val views = RemoteViews(context.packageName, R.layout.sleep_timer_widget)
+    val action = when {
+        timer == null -> R.string.widget_start_sleep to timerAction(context, provider, START_SLEEP)
+        sleeping -> R.string.widget_stop to timerAction(context, provider, FINISH, timer.id)
+        else -> R.string.widget_open to openDiary(context)
+    }
+    val title = when {
+        timer == null -> R.string.widget_timer_title
+        sleeping -> R.string.widget_sleep_active
+        else -> R.string.widget_sleep_blocked
+    }
+    views.setTextViewText(R.id.widget_title, context.getString(title))
+    views.setViewVisibility(R.id.widget_clock, if (sleeping) View.VISIBLE else View.GONE)
+    val elapsed = if (timer != null && sleeping) (now - timer.start).coerceAtLeast(0L) else 0L
+    views.setChronometer(R.id.widget_clock, SystemClock.elapsedRealtime() - elapsed, null, sleeping)
+    views.setTextViewText(R.id.widget_action, context.getString(action.first))
+    views.setOnClickPendingIntent(R.id.widget_action, action.second)
+    return views
 }
 
 private fun renderWidget(context: Context, feeding: Boolean, timer: DiaryTimer?, latest: Event?, now: Long): RemoteViews {

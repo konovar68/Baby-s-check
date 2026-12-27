@@ -36,6 +36,7 @@ private val rhythmDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLa
 internal fun SleepTimelineCard(
     rhythm: DayRhythm,
     savedDay: SleepDay,
+    now: Long,
     zone: ZoneId,
     today: LocalDate,
     changeDay: (LocalDate) -> Unit,
@@ -62,6 +63,9 @@ internal fun SleepTimelineCard(
                     modifier = Modifier.semantics { contentDescription = "Следующий день" },
                 ) { DiaryIcon(DiaryGlyph.CHEVRON, if (rhythm.day < today) Lilac.ink else MaterialTheme.colorScheme.outline) }
             }
+            DaytimeCard(rhythm, now, zone)
+            HorizontalDivider()
+            Text("За сутки · с 00:00", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RhythmTotal("Сон", rhythm.duration(RhythmKind.SLEEP), Lilac, DiaryGlyph.MOON, Modifier.weight(1f))
                 RhythmTotal("Бодрствование", rhythm.duration(RhythmKind.AWAKE), Butter, DiaryGlyph.SUN, Modifier.weight(1f))
@@ -86,7 +90,7 @@ internal fun SleepTimelineCard(
                 rhythm.segments.forEach { segment -> RhythmEntry(segment, rhythm.end, zone) }
             }
             Text(
-                "Бодрствование считается от конца сна до начала следующего. Сегодня отсчёт продолжается с последнего записанного пробуждения.",
+                "За сутки учитываем все записанные сны и промежутки между ними, включая ночные. Серые участки без данных не входят в расчёт.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -95,12 +99,12 @@ internal fun SleepTimelineCard(
 }
 
 @Composable
-private fun RhythmTotal(title: String, ms: Long, tint: DiaryTint, glyph: DiaryGlyph, modifier: Modifier) {
+internal fun RhythmTotal(title: String, ms: Long, tint: DiaryTint, glyph: DiaryGlyph, modifier: Modifier, showZero: Boolean = false) {
     Surface(modifier, shape = MaterialTheme.shapes.medium, color = tint.surface) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DiarySticker(glyph, tint, Modifier.size(29.dp))
             Text(title, style = MaterialTheme.typography.labelMedium, color = tint.ink)
-            Text(if (ms > 0) diaryDuration(ms) else "—", style = MaterialTheme.typography.titleMedium)
+            Text(if (showZero || ms > 0) diaryDuration(ms) else "—", style = MaterialTheme.typography.titleMedium)
         }
     }
 }

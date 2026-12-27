@@ -58,14 +58,14 @@ fun SleepChart(events: List<Event>, now: Long, activeSleepStart: Long? = null) {
     val sleepEvents = remember(events) { events.filter { it.kind == SLEEP && it.end != null } }
     val completed = remember(sleepEvents, now / MINUTE_MS) { sleepEvents.filter { it.end!! <= now } }
     val savedIntervals = remember(completed) { sleepIntervals(completed, Long.MIN_VALUE, Long.MAX_VALUE) }
-    val rhythm = remember(savedIntervals, chosen, now / MINUTE_MS, zone, activeSleepStart) {
+    val rhythm = remember(savedIntervals, chosen, now / MINUTE_MS, zone, activeSleepStart, activeSleepStart != null && activeSleepStart < now) {
         dayRhythm(savedIntervals, chosen, now, zone, activeSleepStart)
     }
     val history = remember(completed, last, days, zone) { sleepRange(completed, last, days, zone) }
     val savedDay = history.firstOrNull { it.day == chosen } ?: sleepDay(completed, chosen, zone)
     Text("Сон и бодрствование", Modifier.bringIntoViewRequester(timelineRequest), style = MaterialTheme.typography.titleLarge)
     Spacer(Modifier.height(8.dp))
-    SleepTimelineCard(rhythm, savedDay, zone, today, ::selectDay, { pickDate(chosen, ::selectDay) })
+    SleepTimelineCard(rhythm, savedDay, now, zone, today, ::selectDay, { pickDate(chosen, ::selectDay) })
 
     Spacer(Modifier.height(20.dp))
     Text("Записанный сон по дням", style = MaterialTheme.typography.titleLarge)

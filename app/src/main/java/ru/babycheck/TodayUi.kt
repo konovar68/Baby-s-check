@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -32,6 +33,8 @@ private val sleepClock = DateTimeFormatter.ofPattern("HH:mm")
 @Composable
 internal fun TodayView(
     summary: TodaySummary,
+    rhythm: DayRhythm,
+    zone: ZoneId,
     now: Long,
     busy: Boolean,
     profileName: String,
@@ -56,8 +59,10 @@ internal fun TodayView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         TodayHero(profileName, profileAge, summary.day)
-        TodayActions(summary, busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
+        TodayActions(summary, rhythm.duration(RhythmKind.SLEEP), busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
         if (timerActive) timerCard()
+        DaytimeCard(rhythm, now, zone)
+        PinSleepTimer()
 
         val planTime = nextPlan?.let { plan ->
             val date = if (plan.day == summary.day.toString()) "Сегодня"
@@ -169,10 +174,10 @@ private fun HeroSun(modifier: Modifier) {
 }
 
 @Composable
-private fun TodayActions(summary: TodaySummary, busy: Boolean, sleep: () -> Unit, feed: () -> Unit, diaper: () -> Unit) {
+private fun TodayActions(summary: TodaySummary, sleepMs: Long, busy: Boolean, sleep: () -> Unit, feed: () -> Unit, diaper: () -> Unit) {
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sleepValue = diaryDuration(summary.sleepMs)
+        val sleepValue = "За сутки · ${diaryDuration(sleepMs)}"
         val feedValue = "${summary.feedingCount} за день"
         val diaperValue = "${summary.diaperCount} за день"
         if (maxWidth < 304.dp || fontScale >= 1.25f) {
