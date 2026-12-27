@@ -132,6 +132,17 @@ class DiarySmokeTest {
         }
     }
 
+    @Test fun dataShowsInstalledVersionAndChangeHistory() {
+        val menu = ui.onNodeWithContentDescription("Открыть меню")
+        if (menu.isDisplayed()) menu.performClick()
+        ui.onNode(hasText("Данные") and hasClickAction()).performScrollTo().performClick()
+        ui.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Что нового").performScrollTo().performClick()
+        ui.onNodeWithText("Что нового в дневнике").assertIsDisplayed()
+        ui.onNodeWithText("Понятно").performClick()
+        ui.onNodeWithText("Восстановить из копии").performScrollTo().assertIsDisplayed()
+    }
+
     private fun openSection(label: String) {
         val menu = ui.onNodeWithContentDescription("Открыть меню")
         if (menu.isDisplayed()) menu.performClick()

@@ -149,6 +149,7 @@ private fun Diary(
     var deleting by remember { mutableStateOf<Event?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var update by rememberSaveable { mutableStateOf(false) }
+    var lastImport by remember(prefs) { mutableStateOf(prefs.getString(IMPORT_RECEIPT, null)) }
     var restoreProfile by rememberSaveable { mutableStateOf(false) }
     var showBackupPassword by rememberSaveable { mutableStateOf(false) }
     var backupPasswordError by remember { mutableStateOf<String?>(null) }
@@ -538,8 +539,13 @@ private fun Diary(
             )
             DiaryScreen.ADVICE -> AgeAdviceView(profile, today, editProfile = { showProfile = true })
             DiaryScreen.DATA -> Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiaryDataCard(
+                    profile, all, careItems, medicines.size, medicalRecords.size,
+                    ready = loadedEvents != null && loadedCare != null && loadedMedicines != null && loadedMedical != null,
+                    receipt = lastImport,
+                )
                 Text("Резервная копия", style = MaterialTheme.typography.titleLarge)
-                Text("Записей на телефоне · ${all.size}. Сохраните копию перед переносом на другой телефон или удалением приложения.")
+                Text("Сохраните копию перед переносом на другой телефон или удалением приложения.")
                 if (activeTimer != null) Text("Завершите таймер, чтобы сессия попала в копию.", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { backupPasswordError = null; showBackupPassword = true }, enabled = !busy) { Text("Создать копию с паролем") }
                 OutlinedButton(onClick = { export(false) }, enabled = !busy) { Text("Создать обычную копию JSON") }
@@ -679,7 +685,7 @@ private fun Diary(
             val expectedMedical = medicalPlan
             scope.launch {
                 try {
-                    db.withTransaction {
+                    val counts = db.withTransaction {
                         val current = db.events().all()
                         val currentCare = db.care().all()
                         val currentMedicines = db.medicines().all()
@@ -710,6 +716,10 @@ private fun Diary(
                         freshMedical.writes.forEach { entry ->
                             db.saveMedical(entry.record, entry.photos.map(::decodeMedicalPhoto))
                         }
+                        ImportCounts(incoming.events.size, freshPlan.added.size, freshPlan.changed.size) +
+                            ImportCounts(incoming.care.size, freshCare.added, freshCare.changed) +
+                            ImportCounts(incoming.medicines.size, freshMedicines.added, freshMedicines.changed) +
+                            ImportCounts(incoming.medical.size, freshMedical.added, freshMedical.changed)
                     }
                     if (applyProfile) {
                         val restored = incoming.profile
@@ -717,7 +727,10 @@ private fun Diary(
                         profile = restored
                     }
                     draft.preview = null
-                    notify("Импорт завершён")
+                    val receipt = importReceipt(LocalDateTime.now(), counts, applyProfile)
+                    prefs.edit().putString(IMPORT_RECEIPT, receipt).apply()
+                    lastImport = receipt
+                    notify("Импорт завершён. Добавлено ${counts.added}, обновлено ${counts.changed}, пропущено ${counts.skipped}.")
                     store.refreshDiaryOutputs()
                     context.plannerNotifications.refresh()
                 } catch (e: Exception) {

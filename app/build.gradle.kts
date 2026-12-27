@@ -1,3 +1,6 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,16 +11,32 @@ plugins {
 val signingEnvironment = listOf("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
     .associateWith { providers.environmentVariable(it).orNull }
 
+val parallelInstall = providers.gradleProperty("parallelInstall").orNull == "true"
+
 val verifyReleaseSigning by tasks.registering {
     doLast {
         val missing = signingEnvironment.filterValues { it.isNullOrBlank() }.keys
         check(missing.isEmpty()) { "Release signing requires ${missing.joinToString()}." }
         val keystore = file(signingEnvironment.getValue("ANDROID_KEYSTORE_PATH")!!)
         check(keystore.isFile && keystore.canRead()) { "The release keystore must be a readable file." }
+        if (parallelInstall) {
+            // Public certificate fingerprint of the installed Malysh 2 v0.3.17 APK.
+            val expected = "863ede8231db4d44ab45d2ffb1a54ba67b0df05b7d5c2af4413b19c670d29dbd"
+            val password = signingEnvironment.getValue("ANDROID_KEYSTORE_PASSWORD")!!.toCharArray()
+            val keys = try {
+                KeyStore.getInstance(keystore, password)
+            } finally {
+                password.fill('\u0000')
+            }
+            val alias = signingEnvironment.getValue("ANDROID_KEY_ALIAS")!!
+            check(keys.isKeyEntry(alias)) { "Missing Malysh 2 signing entry" }
+            val cert = checkNotNull(keys.getCertificate(alias)) { "Missing Malysh 2 certificate" }
+            val fingerprint = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                .joinToString("") { "%02x".format(it) }
+            check(fingerprint == expected) { "Signing certificate does not match Malysh 2 v0.3.17" }
+        }
     }
 }
-
-val parallelInstall = providers.gradleProperty("parallelInstall").orNull == "true"
 
 android {
     namespace = "ru.babycheck"
@@ -28,8 +47,8 @@ android {
         resValue("color", "diary_icon_background", if (parallelInstall) "#A8E8CE" else "#DCC9FD")
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.3.17"
+        versionCode = 24
+        versionName = "0.3.18"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -43,7 +62,7 @@ android {
     buildTypes {
         release { signingConfig = signingConfigs.getByName("release") }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

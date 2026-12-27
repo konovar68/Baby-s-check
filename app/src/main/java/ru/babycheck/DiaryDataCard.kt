@@ -1,0 +1,78 @@
+package ru.babycheck
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+internal const val IMPORT_RECEIPT = "lastImportReceipt"
+
+internal data class ImportCounts(val total: Int, val added: Int, val changed: Int) {
+    val skipped get() = total - added - changed
+    operator fun plus(other: ImportCounts) =
+        ImportCounts(total + other.total, added + other.added, changed + other.changed)
+}
+
+internal fun importReceipt(at: LocalDateTime, counts: ImportCounts, profileRestored: Boolean): String {
+    val time = at.format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+    val profile = if (profileRestored) "Профиль восстановлен" else "Профиль оставлен без изменений"
+    return "Последний импорт · $time\nДобавлено ${counts.added} · Обновлено ${counts.changed} · Пропущено ${counts.skipped}\n$profile"
+}
+
+@Composable
+internal fun DiaryDataCard(
+    profile: Profile, events: List<Event>, care: List<CareItem>, medicines: Int,
+    medical: Int, ready: Boolean, receipt: String?,
+) {
+    var showChanges by rememberSaveable { mutableStateOf(false) }
+    val version = stringResource(R.string.diary_launcher_name) + " · " + BuildConfig.VERSION_NAME
+    Surface(color = Mint.surface, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(version, style = MaterialTheme.typography.titleMedium, color = Mint.ink)
+            if (ready) {
+                val teeth = remember(care) { toothRecords(care).size }
+                val plans = remember(care) { care.count { it.kind != CARE_TOOTH } }
+                val lastEvent = remember(events) { events.maxOfOrNull(Event::start)?.let { diaryTimestamp(it) } }
+                Text("Профиль · ${profile.name}", style = MaterialTheme.typography.titleSmall)
+                Text("События · ${events.size}    Зубы · $teeth из ${babyTeeth.size}")
+                Text("Планы · $plans    Аптечка · $medicines    Медкарта · $medical")
+                if (lastEvent != null) {
+                    Text("Последнее событие · $lastEvent", style = MaterialTheme.typography.bodySmall)
+                } else if (care.isEmpty() && medicines == 0 && medical == 0) {
+                    Text("Переносите дневник? Выберите «Восстановить из копии» ниже и проверьте профиль перед импортом.")
+                }
+                if (receipt != null) {
+                    HorizontalDivider()
+                    Text(receipt, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Text("Загружаем записи…")
+            }
+            TextButton(onClick = { showChanges = true }) { Text("Что нового") }
+        }
+    }
+    if (showChanges) {
+        AlertDialog(
+            onDismissRequest = { showChanges = false },
+            title = { Text("Что нового в дневнике") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.18 · Данные", style = MaterialTheme.typography.titleMedium)
+                    Text("Сверьте число записей и дату последнего события. После следующего импорта здесь появится отчёт по всем разделам. Повторно переносить записи не нужно.")
+                    Text("0.3.17 · Прикорм", style = MaterialTheme.typography.titleMedium)
+                    Text("В каталоге появились новые продукты. Во вкладке «Аллергены» можно искать продукты по названию.")
+                    Text("0.3.16 · Зубы", style = MaterialTheme.typography.titleMedium)
+                    Text("Нажмите на зуб в разделе «Зубы», чтобы отметить дату. Укажите дату рождения в профиле для подсказок по возрасту.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showChanges = false }) { Text("Понятно") } },
+        )
+    }
+}
