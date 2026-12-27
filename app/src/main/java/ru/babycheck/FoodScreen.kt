@@ -47,7 +47,7 @@ internal fun FoodScreen(
     modifier: Modifier = Modifier,
 ) {
     val foods = remember(events) { events.filter { it.kind == SOLIDS } }
-    val traces = remember(foods) { productObservations(foods) }
+    val traces = remember(foods, customFoods) { productObservations(foods, customFoods) }
     val checklist = remember(traces, customFoods) { FoodChecklist(traces, customFoods) }
     var selected by rememberSaveable { mutableStateOf(FoodTab.PRODUCTS) }
     var calendarDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
@@ -101,21 +101,27 @@ private fun ProductChecklist(
     modifier: Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var triedOnly by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var showCategories by remember { mutableStateOf(false) }
     val searching = query.isNotBlank()
     val activeCategory = category?.takeIf { title -> !searching && checklist.categories.any { it.title == title } }
-    val visible = remember(checklist, activeCategory, query) {
+    val visible = remember(checklist, activeCategory, query, triedOnly) {
         checklist.categories.filter { activeCategory == null || it.title == activeCategory }.mapNotNull { group ->
             val found = if (!searching || matchesCatalogueQuery(group.title, query)) group.products
                 else group.products.filter { matchesCatalogueQuery(it, query) }
-            if (found.isEmpty()) null else group to found
+            val shown = if (triedOnly) found.filter { foodProductKey(it.name) in traces } else found
+            if (shown.isEmpty()) null else group to shown
         }
     }
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
         item(key = "search") {
             FoodCatalogueSearch(query, { query = it }, "Найти продукт")
+            FilterChip(
+                selected = triedOnly, onClick = { triedOnly = !triedOnly },
+                label = { Text("Только отмеченные · ${checklist.overall.tried}") },
+            )
             if (!searching || checklist.find(query) == null) {
                 OutlinedButton(onClick = { adding = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("＋ Добавить свой продукт")
@@ -136,14 +142,18 @@ private fun ProductChecklist(
                 }
             }
         }
-        if (visible.isEmpty()) item { Text("Такого продукта пока нет. Добавьте его в свой список.") }
+        if (visible.isEmpty()) item {
+            Text(if (triedOnly) "Нет отмеченных продуктов по этому фильтру." else "Такого продукта пока нет. Добавьте его в свой список.")
+        }
         visible.forEach { (group, shownProducts) ->
             item(key = "category:${group.title}") {
                 FoodProgressLine(group.title, checklist.progress(group.products))
             }
             items(shownProducts, key = { "product:${foodProductKey(it.name)}" }) { product ->
                 val trace = traces[foodProductKey(product.name)]
-                FoodChecklistRow(product, trace, busy, { open(product.name) }, mark = { mark(product.name) })
+                FoodChecklistRow(product, trace, busy, { open(product.name) },
+                    summary = if (trace == null && matchingProduct(product.name) == null) "В списке · проба ещё не записана" else null,
+                    mark = { mark(product.name) })
             }
         }
     }
@@ -156,6 +166,7 @@ private fun ProductChecklist(
                 saveProduct(name)
                 adding = false
                 category = null
+                triedOnly = false
                 query = name
                 if (record) mark(name)
             },

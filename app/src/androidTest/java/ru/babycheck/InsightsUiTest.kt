@@ -51,6 +51,29 @@ class InsightsUiTest {
         ui.onNodeWithText("Границы дня").assertIsDisplayed()
     }
 
+    @Test fun checklistRefreshesWhenMealIsSavedEditedAndRemoved() {
+        val meals = mutableStateOf(emptyList<Event>())
+        ui.setContent {
+            MaterialTheme {
+                FoodScreen(meals.value, LocalDate.now(), busy = false, customFoods = listOf("Кервель"),
+                    saveCustomFoods = {}, add = { _, _ -> }, edit = {}, delete = {})
+            }
+        }
+        ui.onNodeWithText("Только отмеченные · 0").performClick()
+        val meal = Event(kind = SOLIDS, start = 1, detail = "Кервель",
+            foodObservation = FoodObservation(listOf("Яблоко")))
+        ui.runOnIdle { meals.value = listOf(meal) }
+        ui.onNodeWithText("Только отмеченные · 2").assertExists()
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Яблоко"))
+        list.performScrollToNode(hasText("Кервель"))
+        ui.runOnIdle { meals.value = listOf(meal.copy(detail = "Яблоко")) }
+        list.performScrollToIndex(0)
+        ui.onNodeWithText("Только отмеченные · 1").assertExists()
+        ui.runOnIdle { meals.value = emptyList() }
+        ui.onNodeWithText("Только отмеченные · 0").assertExists()
+    }
+
     @Test fun unknownFoodCanBeSavedFromSearchBeforeAnyMeal() {
         val saved = mutableStateOf(emptyList<String>())
         val recorded = mutableListOf<String>()
@@ -70,7 +93,7 @@ class InsightsUiTest {
             check(recorded.isEmpty())
         }
         ui.onNodeWithText("0 из 1").performScrollTo().assertIsDisplayed()
-        ui.onNode(isToggleable()).performScrollTo().performClick()
+        ui.onNode(isToggleable() and hasAnyAncestor(hasText("Кервель"))).performScrollTo().performClick()
         ui.runOnIdle { check(recorded.single() == "Кервель") }
     }
 

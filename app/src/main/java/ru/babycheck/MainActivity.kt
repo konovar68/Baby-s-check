@@ -620,7 +620,7 @@ private fun Diary(
         )
     }
     if (showEditor) key(editorVersion) {
-        EventEditor(editor, editorDay, editorKind, editorDetail, medicines, onDismiss = { showEditor = false }) { e -> scope.launch {
+        EventEditor(editor, editorDay, editorKind, editorDetail, medicines, customFoods, onDismiss = { showEditor = false }) { e -> scope.launch {
             try {
                 db.events().put(e)
                 showEditor = false
@@ -795,7 +795,7 @@ private fun MomentPicker(label: String, value: Long, change: (Long) -> Unit) {
 @Composable
 private fun EventEditor(
     existing: Event?, day: LocalDate, initialKind: String, initialDetail: String,
-    medicines: List<MedicineItem>,
+    medicines: List<MedicineItem>, customFoods: List<String>,
     onDismiss: () -> Unit, save: (Event) -> Unit,
 ) {
     val eventId = remember { existing?.id ?: UUID.randomUUID().toString() }
@@ -844,9 +844,21 @@ private fun EventEditor(
             when(kind) {
                 "Грудное кормление" -> Row { listOf("Левая", "Правая").forEach { s -> FilterChip(detail == s,{detail = s},label = { Text(s) }) } }
                 SOLIDS -> {
-                    OutlinedTextField(detail, { detail = it.take(1000) }, label = { Text("Продукт / блюдо") }, modifier = Modifier.fillMaxWidth())
+                    val resolver = remember(customFoods) { ChecklistFoods(customFoods) }
+                    val checked = remember(detail, ingredients, resolver) {
+                        resolver.resolve(detail, enteredIngredients(ingredients))
+                    }
+                    OutlinedTextField(detail, { detail = it.take(1000) }, label = { Text("Продукт / блюдо") },
+                        supportingText = { Text("Несколько продуктов можно перечислить через запятую") },
+                        modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(ingredients, { ingredients = it.take(2200) }, label = { Text("Ингредиенты через запятую") },
                         supportingText = { Text("Для блюда из нескольких продуктов") }, modifier = Modifier.fillMaxWidth())
+                    if (checked.isNotEmpty()) {
+                        Surface(color = Mint.surface, shape = MaterialTheme.shapes.medium) {
+                            Text("В чек-листе отметим · ${checked.joinToString(", ")}", Modifier.fillMaxWidth().padding(10.dp),
+                                color = Mint.ink, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                     OutlinedTextField(portion, { portion = it.take(160) }, label = { Text("Порция (необязательно)") }, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Checkbox(foodReaction, onCheckedChange = { foodReaction = it })

@@ -27,7 +27,7 @@ internal fun FoodHistoryView(
     val found = remember(products, query) {
         products.filter { product ->
             product.product.contains(query.trim(), ignoreCase = true) ||
-                product.events.any { recordedIngredients(it).any { name -> name.contains(query.trim(), ignoreCase = true) } }
+                product.events.any { it.foodObservation?.ingredients.orEmpty().any { name -> name.contains(query.trim(), ignoreCase = true) } }
         }
     }
 
