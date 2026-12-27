@@ -17,10 +17,21 @@ val verifyReleaseSigning by tasks.registering {
     }
 }
 
+val parallelInstall = providers.gradleProperty("parallelInstall").orNull == "true"
+
 android {
     namespace = "ru.babycheck"
     compileSdk = 35
-    defaultConfig { applicationId = "ru.babycheck"; minSdk = 26; targetSdk = 35; versionCode = 23; versionName = "0.3.17"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig {
+        applicationId = if (parallelInstall) "ru.babycheck.parallel" else "ru.babycheck"
+        resValue("string", "diary_launcher_name", if (parallelInstall) "Малыш 2" else "Дневник малыша")
+        resValue("color", "diary_icon_background", if (parallelInstall) "#A8E8CE" else "#DCC9FD")
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 23
+        versionName = "0.3.17"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
     signingConfigs {
         create("release") {
             storeFile = signingEnvironment["ANDROID_KEYSTORE_PATH"]?.takeIf { it.isNotBlank() }?.let { file(it) }
