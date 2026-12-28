@@ -3,31 +3,44 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_background"
+    android:gravity="center"
     android:orientation="vertical"
-    android:padding="7dp"
-    android:gravity="center">
+    android:paddingHorizontal="6dp">
 
     <TextView
         android:id="@+id/widget_title"
-        style="@style/DiaryWidgetTitle"
+        style="@style/DiaryWidgetDetail"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="0dp"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="10sp"
+        android:autoSizeMaxTextSize="14sp"
         android:gravity="center"
-        android:text="@string/widget_timer_title"
-        android:textSize="14sp"
-        android:ellipsize="end" />
+        android:includeFontPadding="false"
+        android:visibility="gone" />
 
     <Chronometer
         android:id="@+id/widget_clock"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        style="@style/DiaryWidgetTitle"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="12sp"
+        android:autoSizeMaxTextSize="20sp"
         android:gravity="center"
-        android:textColor="#20463E"
-        android:textStyle="bold"
-        android:textSize="18sp"
+        android:includeFontPadding="false"
         android:visibility="gone" />
 
     <TextView
         android:id="@+id/widget_action"
-        style="@style/DiaryWidgetButton"
-        android:layout_marginTop="4dp"
+        style="@style/DiaryWidgetTitle"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="10sp"
+        android:autoSizeMaxTextSize="16sp"
+        android:gravity="center"
+        android:includeFontPadding="false"
         android:text="@string/widget_start_sleep" />
 </LinearLayout>

@@ -122,13 +122,13 @@ internal fun PinSleepTimer() {
         manual = !runCatching {
             manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(provider, null, null)
         }.getOrDefault(false)
-    }) { Text("Таймер сна на рабочий стол") }
+    }) { Text("Таймер сна 2×1 на рабочий стол") }
     if (manual) {
         AlertDialog(
             onDismissRequest = { manual = false },
             title = { Text("Как добавить таймер") },
             text = {
-                Text("Зажмите свободное место на рабочем столе. Откройте «Виджеты», найдите «${context.getString(R.string.diary_launcher_name)}» и перетащите «Таймер сна» на экран.")
+                Text("Зажмите свободное место на рабочем столе. Откройте «Виджеты», найдите «${context.getString(R.string.diary_launcher_name)}» и перетащите «Таймер сна» 2×1 на экран.")
             },
             confirmButton = { TextButton(onClick = { manual = false }) { Text("Понятно") } },
         )

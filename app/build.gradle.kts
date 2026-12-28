@@ -47,8 +47,8 @@ android {
         resValue("color", "diary_icon_background", if (parallelInstall) "#A8E8CE" else "#DCC9FD")
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.3.23"
+        versionCode = 30
+        versionName = "0.3.24"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -90,11 +90,4 @@
             android:layout_weight="1"
             android:text="@string/widget_solids" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/widget_manual_sleep"
-        style="@style/DiaryWidgetButton"
-        android:layout_marginTop="4dp"
-        android:text="@string/widget_manual_sleep"
-        android:visibility="gone" />
 </LinearLayout>
