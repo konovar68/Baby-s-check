@@ -29,8 +29,10 @@ interface EventDao {
     suspend fun latestSleep(now: Long): Event?
     @Query("SELECT * FROM events WHERE kind = 'Сон' AND end > :since")
     suspend fun recentSleep(since: Long): List<Event>
-    @Query("SELECT * FROM events WHERE kind IN ('Грудное кормление', 'Смесь', 'Прикорм') AND COALESCE(end, start) <= :now ORDER BY start DESC, updated DESC LIMIT 1")
-    suspend fun latestFeeding(now: Long): Event?
+    @Query("SELECT * FROM events WHERE kind IN ('Грудное кормление', 'Смесь', 'Прикорм') AND COALESCE(end, start) <= :now ORDER BY start DESC, updated DESC, id LIMIT 16 OFFSET :offset")
+    suspend fun feedingPage(now: Long, offset: Int): List<Event>
+    @Query("SELECT * FROM events WHERE kind = 'Прикорм' AND start >= :from AND start <= :until")
+    suspend fun mealEntries(from: Long, until: Long): List<Event>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(event: Event)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun putTimer(event: Event)
     @Query("DELETE FROM events WHERE id = :id") suspend fun delete(id: String)
@@ -114,7 +116,8 @@ object TransferJson {
                 require(e.detail.length <= 1000 && e.note.length <= 10000)
                 require(e.kind !in listOf("Рост", "Вес", "Смесь") || e.value != null) { "Не указано измерение" }
                 require(e.kind !in listOf("Сон", "Грудное кормление") || e.end != null) { "Не указано окончание" }
-                require(e.kind != "Прикорм" || e.detail.isNotBlank()) { "Не указан продукт" }
+                require(!e.refused || (e.value == null && e.foodObservation?.portion.isNullOrEmpty()))
+                require(e.kind != SOLIDS || e.refused || e.detail.isNotBlank()) { "Не указан продукт" }
                 require(e.kind != "Грудное кормление" || e.detail in listOf("Левая", "Правая"))
                 require(e.kind != DIAPER || e.detail in diaperTypes)
                 require(e.kind != TEMPERATURE || validTemperature(e.value)) { "Некорректная температура" }

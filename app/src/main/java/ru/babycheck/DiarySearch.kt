@@ -20,7 +20,7 @@ internal suspend fun searchDiaryEvents(events: List<Event>, query: String): List
         val ingredients = food?.ingredients.orEmpty().joinToString(" ")
         val reaction = if (food?.reaction == true) "реакция" else ""
         val kind = if (event.kind == MEDICINE_GIVEN) "${event.kind}\n${eventKindLabel(event.kind)}" else event.kind
-        val searchable = "$kind\n$detail\n${event.note}\n${event.dose}\n$ingredients\n${food?.portion.orEmpty()}\n$reaction".searchText()
+        val searchable = "$kind\n$detail\n${event.note}\n${event.dose}\n$ingredients\n${food?.mealSummary.orEmpty()}\n${food?.portion.orEmpty()}\n$reaction".searchText()
         terms.all { term -> term in searchable }
     }.sortedWith(compareByDescending(Event::start).thenByDescending(Event::updated).thenBy(Event::id))
 }

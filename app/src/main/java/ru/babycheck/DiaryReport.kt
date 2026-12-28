@@ -44,7 +44,7 @@ internal fun diaryReport(
     return DiaryReport(
         period, profile, zone,
         sleep = dailySleep.map { (day, intervals) -> SleepDay(day, intervals) },
-        feedings = inPeriod.filter { it.kind in feedingKinds },
+        feedings = inPeriod.filter { it.kind in feedingKinds && !it.refused },
         heights = inPeriod.filter { it.kind == "Рост" && it.value != null },
         weights = inPeriod.filter { it.kind == "Вес" && it.value != null },
     )

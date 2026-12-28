@@ -75,6 +75,16 @@ abstract class DiaryWidgetProvider : AppWidgetProvider() {
     }
 }
 
+private suspend fun EventDao.latestFeeding(now: Long): Event? {
+    var offset = 0
+    while (true) {
+        val batch = feedingPage(now, offset)
+        if (batch.isEmpty()) return null
+        batch.firstOrNull { !it.refused }?.let { return it }
+        offset += batch.size
+    }
+}
+
 private val widgetUpdates = Mutex()
 
 internal suspend fun refreshDiaryWidgets(context: Context) = withContext(Dispatchers.IO) {

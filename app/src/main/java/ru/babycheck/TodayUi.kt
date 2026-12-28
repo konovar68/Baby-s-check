@@ -109,7 +109,7 @@ internal fun TodayView(
                 val elapsed = if (since < 60_000) "только что" else "${diaryDuration(since)} назад"
                 val label = when (feeding.kind) {
                     FORMULA -> feeding.value?.let { "$FORMULA · ${it.toString().removeSuffix(".0")} мл" } ?: FORMULA
-                    SOLIDS -> "$SOLIDS · ${feeding.detail}"
+                    SOLIDS -> listOfNotNull(feeding.foodObservation?.meal?.title ?: SOLIDS, feeding.detail).joinToString(" · ")
                     else -> feeding.kind
                 }
                 Text("$label · $elapsed", maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

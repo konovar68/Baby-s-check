@@ -13,6 +13,9 @@ data class FoodObservation(
     val ingredients: List<String> = emptyList(),
     val reaction: Boolean = false,
     val portion: String = "",
+    val meal: Meal? = null,
+    val appetite: Appetite? = null,
+    val milk: Milk? = null,
 )
 
 internal val addFoodObservations = object : Migration(4, 5) {
@@ -29,12 +32,19 @@ internal fun encodeFoodObservation(observation: FoodObservation) = JSONObject()
     .put("ingredients", JSONArray(observation.ingredients))
     .put("reaction", observation.reaction)
     .put("portion", observation.portion)
+    .put("meal", observation.meal?.name)
+    .put("appetite", observation.appetite?.name)
+    .put("milk", observation.milk?.name)
 
 internal fun decodeFoodObservation(data: JSONObject): FoodObservation {
     val ingredients = data.getJSONArray("ingredients")
     require(ingredients.length() <= 20)
     return FoodObservation(List(ingredients.length()) { ingredients.getString(it) }, data.getBoolean("reaction"),
-        data.getString("portion")).also { require(it.isValid()) }
+        data.getString("portion"),
+        if (data.isNull("meal")) null else Meal.valueOf(data.getString("meal")),
+        if (data.isNull("appetite")) null else Appetite.valueOf(data.getString("appetite")),
+        if (data.isNull("milk")) null else Milk.valueOf(data.getString("milk")),
+    ).also { require(it.isValid()) }
 }
 
 class FoodObservationConverters {
@@ -96,7 +106,7 @@ internal fun productObservations(
     val resolver = ChecklistFoods(customFoods)
     val mixedIds = mutableSetOf<String>()
     val byProduct = linkedMapOf<String, Pair<String, MutableList<Event>>>()
-    events.asSequence().filter { it.kind == SOLIDS && it.detail.isNotBlank() }.sortedByDescending(Event::start).forEach { event ->
+    events.asSequence().filter { it.kind == SOLIDS && !it.refused && it.detail.isNotBlank() }.sortedByDescending(Event::start).forEach { event ->
         val products = resolver.resolve(event.detail, event.foodObservation?.ingredients.orEmpty())
         if (products.size > 1) mixedIds.add(event.id)
         products.forEach { product ->

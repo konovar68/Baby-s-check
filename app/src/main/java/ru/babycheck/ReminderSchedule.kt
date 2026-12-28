@@ -4,12 +4,30 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
-internal enum class ReminderKind(val title: String, val defaultTime: LocalTime) {
+internal enum class ReminderKind(val title: String, val defaultTime: LocalTime, val meal: Meal? = null) {
     FEEDING("Кормление", LocalTime.of(9, 0)),
     SLEEP("Сон", LocalTime.of(20, 0)),
+    BREAKFAST(Meal.BREAKFAST.title, LocalTime.of(8, 0), Meal.BREAKFAST),
+    SNACK(Meal.SNACK.title, LocalTime.of(10, 30), Meal.SNACK),
+    LUNCH(Meal.LUNCH.title, LocalTime.of(13, 0), Meal.LUNCH),
+    SECOND_SNACK(Meal.SECOND_SNACK.title, LocalTime.of(16, 0), Meal.SECOND_SNACK),
+    DINNER(Meal.DINNER.title, LocalTime.of(18, 30), Meal.DINNER),
 }
 
-internal data class DailyReminder(val enabled: Boolean, val time: LocalTime)
+internal data class DailyReminder(val enabled: Boolean, val time: LocalTime, val early: Boolean = false) {
+    val leadSeconds get() = if (early) 1800L else 0L
+    fun nextNotice(after: Instant, zone: ZoneId): Instant =
+        nextDailyReminder(time, after.plusSeconds(leadSeconds), zone).minusSeconds(leadSeconds)
+}
+
+internal fun shouldNotifyMeal(
+    meal: Meal, target: Instant, now: Instant, zone: ZoneId, sleeping: Boolean, events: List<Event>,
+): Boolean {
+    if (sleeping || now > target.plusSeconds(1800)) return false
+    val day = target.atZone(zone).toLocalDate()
+    return events.none { it.kind == SOLIDS && it.foodObservation?.meal == meal && it.start <= now.toEpochMilli() &&
+        Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() == day }
+}
 
 internal data class QuietHours(
     val enabled: Boolean = false,

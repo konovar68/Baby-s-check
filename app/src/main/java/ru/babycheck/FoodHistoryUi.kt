@@ -64,6 +64,7 @@ internal fun FoodHistoryView(
 @Composable
 internal fun FoodObservationSummary(event: Event) {
     val food = event.foodObservation ?: return
+    if (food.mealSummary.isNotBlank()) Text(food.mealSummary, style = MaterialTheme.typography.titleSmall)
     if (food.reaction) Text("Отмечена реакция", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
     if (food.ingredients.isNotEmpty()) Text("Ингредиенты · ${food.ingredients.joinToString(", ")}", style = MaterialTheme.typography.bodyMedium)
     if (food.portion.isNotBlank()) Text("Порция · ${food.portion}", style = MaterialTheme.typography.bodyMedium)

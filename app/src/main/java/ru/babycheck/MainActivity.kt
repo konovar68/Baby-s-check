@@ -86,7 +86,8 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             WIDGET_OPEN_ACTION -> {
                 val kind = intent.getStringExtra(WIDGET_KIND_EXTRA)?.takeIf { it in listOf(SLEEP, FORMULA, SOLIDS) }
-                widgetRequest = WidgetRequest(kind)
+                val meal = Meal.entries.firstOrNull { it.name == intent.getStringExtra(MEAL_EXTRA) }
+                widgetRequest = WidgetRequest(kind, meal = meal)
             }
             PLANNER_OPEN_ACTION -> {
                 val day = intent.getStringExtra(PLANNER_DAY_EXTRA)?.let {
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private class WidgetRequest(val kind: String?, val plannerDay: String? = null)
+private class WidgetRequest(val kind: String?, val plannerDay: String? = null, val meal: Meal? = null)
 
 @android.annotation.SuppressLint("ApplySharedPref")
 @Composable
@@ -140,6 +141,7 @@ private fun Diary(
     var quickTimedKind by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Event?>(null) }
     var editorKind by remember { mutableStateOf(SLEEP) }
+    var editorMeal by remember { mutableStateOf<Meal?>(null) }
     var editorDetail by remember { mutableStateOf("") }
     var editorDay by remember { mutableStateOf(day) }
     var editorVersion by remember { mutableIntStateOf(0) }
@@ -210,10 +212,11 @@ private fun Diary(
         }
     }
     fun notify(message: String) { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
-    fun openNewEvent(kind: String, onDay: LocalDate, detail: String = "") {
+    fun openNewEvent(kind: String, onDay: LocalDate, detail: String = "", meal: Meal? = null) {
         resetBackNavigation()
         editor = null
         editorKind = kind
+        editorMeal = meal
         editorDetail = detail
         editorDay = onDay
         editorVersion++
@@ -238,7 +241,7 @@ private fun Diary(
             selectScreen(if (widgetRequest.plannerDay == null) DiaryScreen.TODAY else DiaryScreen.PLANS)
             showReminders = false
             showStoolCalendar = false
-            widgetRequest.kind?.let { openNewEvent(it, LocalDate.now()) }
+            widgetRequest.kind?.let { openNewEvent(it, LocalDate.now(), meal = widgetRequest.meal) }
             clearWidgetRequest()
         }
     }
@@ -472,7 +475,7 @@ private fun Diary(
                 val visibleEntries = remember(entries, diaryKind) {
                     diaryKind?.let { kind -> entries.filter { it.kind == kind } } ?: entries
                 }
-                Text("Сон за сутки: ${diaryDuration(sleep)} · Кормлений: ${entries.count { it.kind in feedingKinds }} · Подгузников: ${entries.count { it.kind == DIAPER }}", style = MaterialTheme.typography.bodySmall)
+                Text("Сон за сутки: ${diaryDuration(sleep)} · Кормлений: ${entries.count { it.kind in feedingKinds && !it.refused }} · Подгузников: ${entries.count { it.kind == DIAPER }}", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("diary-timeline"), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     item { timerCard() }
                     item {
@@ -495,6 +498,8 @@ private fun Diary(
             DiaryScreen.FOOD -> FoodScreen(
                 all, today, busy, customFoods = customFoods, saveCustomFoods = ::saveCustomFoods,
                 add = { foodDay, product -> openNewEvent(SOLIDS, foodDay, product) },
+                now = now, recordMeal = { openNewEvent(SOLIDS, today, meal = it) },
+                reminders = { showReminders = true },
                 edit = ::editEvent, delete = { deleting = it }, modifier = Modifier.weight(1f),
             )
             DiaryScreen.WELLBEING -> WellbeingView(
@@ -609,7 +614,7 @@ private fun Diary(
         )
     }
     if (showEditor) key(editorVersion) {
-        EventEditor(editor, editorDay, editorKind, editorDetail, medicines, customFoods, onDismiss = { showEditor = false }) { e -> scope.launch {
+        EventEditor(editor, editorDay, editorKind, editorDetail, medicines, customFoods, all, editorMeal, onDismiss = { showEditor = false }) { e -> scope.launch {
             try {
                 db.events().put(e)
                 showEditor = false
@@ -784,7 +789,7 @@ private fun MomentPicker(label: String, value: Long, change: (Long) -> Unit) {
 @Composable
 private fun EventEditor(
     existing: Event?, day: LocalDate, initialKind: String, initialDetail: String,
-    medicines: List<MedicineItem>, customFoods: List<String>,
+    medicines: List<MedicineItem>, customFoods: List<String>, events: List<Event>, initialMeal: Meal?,
     onDismiss: () -> Unit, save: (Event) -> Unit,
 ) {
     val eventId = remember { existing?.id ?: UUID.randomUUID().toString() }
@@ -796,6 +801,10 @@ private fun EventEditor(
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var dose by remember { mutableStateOf(existing?.dose ?: "") }
     val oldFood = existing?.foodObservation
+    var meal by remember { mutableStateOf(if (existing == null) initialMeal else oldFood?.meal) }
+    var appetite by remember { mutableStateOf(oldFood?.appetite) }
+    var milk by remember { mutableStateOf(oldFood?.milk) }
+    val refused = kind == SOLIDS && appetite == Appetite.REFUSED
     var ingredients by remember { mutableStateOf(oldFood?.ingredients.orEmpty().joinToString(", ")) }
     var portion by remember { mutableStateOf(oldFood?.portion.orEmpty()) }
     var foodReaction by remember { mutableStateOf(oldFood?.reaction ?: false) }
@@ -816,6 +825,9 @@ private fun EventEditor(
                                 ingredients = ""
                                 portion = ""
                                 foodReaction = false
+                                meal = null
+                                appetite = null
+                                milk = null
                                 error = ""
                             }
                             chooseKind = false
@@ -833,22 +845,23 @@ private fun EventEditor(
             when(kind) {
                 "Грудное кормление" -> Row { listOf("Левая", "Правая").forEach { s -> FilterChip(detail == s,{detail = s},label = { Text(s) }) } }
                 SOLIDS -> {
+                    MealFields(events, start, eventId, meal, appetite, milk, { meal = it }, { appetite = it }, { milk = it })
                     val resolver = remember(customFoods) { ChecklistFoods(customFoods) }
                     val checked = remember(detail, ingredients, resolver) {
                         resolver.resolve(detail, enteredIngredients(ingredients))
                     }
-                    OutlinedTextField(detail, { detail = it.take(1000) }, label = { Text("Продукт / блюдо") },
+                    OutlinedTextField(detail, { detail = it.take(1000) }, label = { Text(if (refused) "Что предлагали (необязательно)" else "Продукт / блюдо") },
                         supportingText = { Text("Несколько продуктов можно перечислить через запятую") },
                         modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(ingredients, { ingredients = it.take(2200) }, label = { Text("Ингредиенты через запятую") },
                         supportingText = { Text("Для блюда из нескольких продуктов") }, modifier = Modifier.fillMaxWidth())
-                    if (checked.isNotEmpty()) {
+                    if (!refused && checked.isNotEmpty()) {
                         Surface(color = Mint.surface, shape = MaterialTheme.shapes.medium) {
                             Text("В чек-листе отметим · ${checked.joinToString(", ")}", Modifier.fillMaxWidth().padding(10.dp),
                                 color = Mint.ink, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    OutlinedTextField(portion, { portion = it.take(160) }, label = { Text("Порция (необязательно)") }, modifier = Modifier.fillMaxWidth())
+                    if (!refused) OutlinedTextField(portion, { portion = it.take(160) }, label = { Text("Порция (необязательно)") }, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Checkbox(foodReaction, onCheckedChange = { foodReaction = it })
                         Text("Заметили реакцию", color = if (foodReaction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -866,7 +879,7 @@ private fun EventEditor(
             }
             val measurementLabel = when (kind) {
                 FORMULA -> "Объём, мл"
-                SOLIDS -> "Количество, г (необязательно)"
+                SOLIDS -> if (refused) null else "Количество, г (необязательно)"
                 "Рост" -> "Рост, см"
                 "Вес" -> "Вес, кг"
                 TEMPERATURE -> "Температура, °C"
@@ -881,10 +894,10 @@ private fun EventEditor(
             if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
         }
     }, confirmButton = { TextButton(onClick = {
-        val numeric = value.replace(',','.').toDoubleOrNull()
+        val numeric = if (refused) null else value.replace(',','.').toDoubleOrNull()
         val timed = kind in listOf("Сон","Грудное кормление")
-        val food = if (kind == SOLIDS) FoodObservation(enteredIngredients(ingredients), foodReaction, portion.trim())
-            .takeUnless { it.ingredients.isEmpty() && !it.reaction && it.portion.isEmpty() } else null
+        val food = if (kind == SOLIDS) FoodObservation(enteredIngredients(ingredients), foodReaction,
+            if (refused) "" else portion.trim(), meal, appetite, milk).takeUnless { it == FoodObservation() } else null
         error = when {
             timed && end < start -> "Окончание не может быть раньше начала"
             (kind in wellbeingKinds || kind == SOLIDS) && start > System.currentTimeMillis() -> "Укажите время фактического события"
@@ -892,8 +905,9 @@ private fun EventEditor(
             kind == SYMPTOM && detail.isBlank() -> "Укажите, что заметили"
             kind == MEDICINE_GIVEN && (detail.isBlank() || dose.isBlank()) -> "Укажите препарат и фактическую дозу"
             kind in listOf("Смесь","Рост","Вес") && (numeric == null || !numeric.isFinite() || numeric <= 0) -> "Укажите положительное число"
-            kind=="Прикорм" && detail.isBlank() -> "Укажите продукт"
-            kind=="Прикорм" && value.isNotBlank() && (numeric==null || !numeric.isFinite() || numeric<=0) -> "Количество должно быть положительным"
+            kind == SOLIDS && appetite != null && meal == null -> "Выберите приём пищи, чтобы сравнить аппетит"
+            kind == SOLIDS && !refused && detail.isBlank() -> "Укажите продукт"
+            kind == SOLIDS && !refused && value.isNotBlank() && (numeric==null || !numeric.isFinite() || numeric<=0) -> "Количество должно быть положительным"
             food != null && !food.isValid() -> "Укажите до 20 ингредиентов, до 100 символов каждый"
             kind in listOf("Подгузник","Грудное кормление") && detail.isBlank() -> "Выберите вариант"
             else -> ""

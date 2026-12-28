@@ -65,6 +65,8 @@ internal fun DiaryDataCard(
             title = { Text("Что нового в дневнике") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.23 · Прикорм и аппетит", style = MaterialTheme.typography.titleMedium)
+                    Text("Отмечайте завтрак, обед, ужин и перекусы, как поели и было ли молоко после сна. В разделе «Прикорм → Аппетит» можно сравнить попытки и настроить напоминания. Отказ не засчитывается как проба продукта.")
                     Text("0.3.22 · Как растёт малыш", style = MaterialTheme.typography.titleMedium)
                     Text("Прогноз сна учитывает номер бодрствования. В меню появились «Умелки» и «Размеры». В профиле можно добавить фото и выбрать таблицы ВОЗ для графиков роста и веса.")
                     Text("0.3.21 · Чек-лист прикорма", style = MaterialTheme.typography.titleMedium)

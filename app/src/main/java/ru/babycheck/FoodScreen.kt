@@ -28,7 +28,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private enum class FoodTab(val label: String) {
-    PRODUCTS("Продукты"), ALLERGENS("Аллергены"), CALENDAR("Календарь"), HISTORY("История")
+    PRODUCTS("Продукты"), ALLERGENS("Аллергены"), CALENDAR("Календарь"), HISTORY("История"), APPETITE("Аппетит")
 }
 
 private val foodDate = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -45,7 +45,11 @@ internal fun FoodScreen(
     edit: (Event) -> Unit,
     delete: (Event) -> Unit,
     modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    recordMeal: (Meal) -> Unit = { add(today, "") },
+    reminders: () -> Unit = {},
 ) {
+    var meal by rememberSaveable { mutableStateOf(Meal.LUNCH) }
     val foods = remember(events) { events.filter { it.kind == SOLIDS } }
     val traces = remember(foods, customFoods) { productObservations(foods, customFoods) }
     val checklist = remember(traces, customFoods) { FoodChecklist(traces, customFoods) }
@@ -61,9 +65,12 @@ internal fun FoodScreen(
             }
         }
         Button(
-            onClick = { add(if (selected == FoodTab.CALENDAR) day else today, "") },
+            onClick = {
+                if (selected == FoodTab.APPETITE) recordMeal(meal)
+                else add(if (selected == FoodTab.CALENDAR) day else today, "")
+            },
             enabled = !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        ) { Text("＋ Записать прикорм") }
+        ) { Text(if (selected == FoodTab.APPETITE) "＋ Записать · ${meal.title}" else "＋ Записать прикорм") }
         when (selected) {
             FoodTab.PRODUCTS -> ProductChecklist(
                 checklist, traces, busy, open = { opened = it }, mark = { add(today, it) },
@@ -71,6 +78,7 @@ internal fun FoodScreen(
             )
             FoodTab.ALLERGENS -> AllergenChecklist(checklist, traces, busy, { opened = it }, Modifier.weight(1f).imePadding())
             FoodTab.CALENDAR -> FoodCalendar(foods, day, today, busy, { calendarDay = it.toEpochDay() }, edit, delete, Modifier.weight(1f))
+            FoodTab.APPETITE -> AppetiteView(events, now, busy, edit, delete, meal, { meal = it }, reminders, Modifier.weight(1f))
             FoodTab.HISTORY -> FoodHistoryView(foods, busy, edit, delete, Modifier.weight(1f).imePadding())
         }
     }

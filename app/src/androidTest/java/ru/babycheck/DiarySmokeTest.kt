@@ -45,6 +45,30 @@ class DiarySmokeTest {
         ui.onNodeWithText("Объём, мл").assertIsDisplayed()
     }
 
+    @Test fun declinedLunchWithoutDishIsSavedAndReopensWithMilkAnswer() {
+        val dao = ui.activity.applicationContext.diaryStore.db.events()
+        val ids = runBlocking { dao.all().map { it.id }.toSet() }
+        try {
+            ui.onNodeWithText("Кормление").performClick()
+            ui.onNodeWithText(SOLIDS).performClick()
+            ui.onNodeWithText("Обед").performScrollTo().performClick()
+            ui.onNodeWithText("Отказ").performScrollTo().performClick()
+            ui.onNodeWithText("ГВ").performScrollTo().performClick()
+            ui.onNodeWithText("Сохранить").performClick()
+            ui.waitUntil(10000) { runBlocking { dao.all().any { it.id !in ids && it.refused } } }
+            val saved = runBlocking { dao.all().single { it.id !in ids && it.refused } }
+            org.junit.Assert.assertEquals(Meal.LUNCH, saved.foodObservation?.meal)
+            org.junit.Assert.assertEquals(Milk.BREAST, saved.foodObservation?.milk)
+            org.junit.Assert.assertTrue(saved.detail.isBlank())
+            openSection("Прикорм")
+            ui.onNodeWithText("Аппетит").performClick()
+            ui.onNodeWithText("＋ Записать · Обед").assertExists()
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Обед · Отказ · После сна · ГВ"))
+        } finally {
+            runBlocking { dao.all().filter { it.id !in ids && it.refused }.forEach { dao.delete(it.id) } }
+        }
+    }
+
     @Test fun diaperOpensItsTypePickerDirectly() {
         ui.onNodeWithText(DIAPER).performClick()
         ui.onNodeWithText("Мочеиспускание").assertIsDisplayed()
