@@ -1,6 +1,7 @@
 package ru.babycheck
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +38,8 @@ internal fun TodayView(
     zone: ZoneId,
     now: Long,
     busy: Boolean,
-    profileName: String,
+    profile: Profile,
+    editProfile: () -> Unit,
     profileAge: String?,
     timerActive: Boolean,
     addEvent: (String) -> Unit,
@@ -58,10 +60,34 @@ internal fun TodayView(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TodayHero(profileName, profileAge, summary.day)
+        TodayHero(profile, editProfile, profileAge, summary.day)
         TodayActions(summary, rhythm.duration(RhythmKind.SLEEP), busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
         if (timerActive) timerCard()
         DaytimeCard(rhythm, now, zone)
+        TodayRecordCard(wake.window?.let { "$it-е бодрствование" } ?: "Бодрствование", DiaryGlyph.SUN, Butter, busy) {
+            when {
+                sleeping -> Text("Таймер сна запущен", style = MaterialTheme.typography.bodyMedium)
+                wake.wake == null -> Text("Прогноз появится после пробуждения", style = MaterialTheme.typography.bodyMedium)
+                else -> {
+                    Text("С последнего записанного пробуждения · ${diaryDuration(now - wake.wake)}", style = MaterialTheme.typography.bodyMedium)
+                    val target = wake.target
+                    val message = when {
+                        target == null -> "Для ориентира нужны три промежутка между снами за последние 14 дней. Свой интервал можно указать в напоминаниях."
+                        target <= now -> "Расчётное время сна уже прошло"
+                        else -> "Сон около ${diaryDate(target).format(sleepClock)} · через ${diaryDuration(target - now)}"
+                    }
+                    Text(message, style = MaterialTheme.typography.titleMedium)
+                    if (target != null) {
+                        val basis = when {
+                            wake.manual -> "Интервал задан вручную"
+                            wake.sampleDays > 0 -> "По ${wake.window}-му ВБ за ${wake.sampleDays} дн. из последних 14"
+                            else -> "По всем промежуткам, пока мало похожих дней"
+                        }
+                        Text("$basis · ${diaryDuration(target - wake.wake)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         PinSleepTimer()
 
         val planTime = nextPlan?.let { plan ->
@@ -97,22 +123,6 @@ internal fun TodayView(
         TodayShortcut(STOOL_LABEL, lastStool ?: "Записей пока нет", DiaryGlyph.DIAPER, Mint, busy, openStoolCalendar)
 
         if (!timerActive) timerCard()
-        TodayRecordCard("Бодрствование", DiaryGlyph.SUN, Butter, busy) {
-            when {
-                sleeping -> Text("Таймер сна запущен", style = MaterialTheme.typography.bodyMedium)
-                wake.wake == null -> Text("Завершите запись сна, чтобы увидеть время с пробуждения", style = MaterialTheme.typography.bodyMedium)
-                else -> {
-                    Text("С последнего записанного пробуждения · ${diaryDuration(now - wake.wake)}", style = MaterialTheme.typography.bodyMedium)
-                    val target = wake.target
-                    val message = when {
-                        target == null -> "Для ориентира нужны три промежутка между снами за последние 14 дней. Свой интервал можно указать в напоминаниях."
-                        target <= now -> "Запланированное время сна прошло"
-                        else -> "Ориентир на сон · ${diaryDate(target).format(sleepClock)}"
-                    }
-                    Text(message, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
         summary.lastSleep?.let { sleep ->
             val end = checkNotNull(sleep.end)
             TodayRecordCard("Последний сон", DiaryGlyph.MOON, Lilac, busy, { editEvent(sleep) }) {
@@ -126,7 +136,7 @@ internal fun TodayView(
 }
 
 @Composable
-private fun TodayHero(profileName: String, profileAge: String?, day: LocalDate) {
+private fun TodayHero(profile: Profile, editProfile: () -> Unit, profileAge: String?, day: LocalDate) {
     Surface(Modifier.fillMaxWidth().testTag("today-overview"), shape = MaterialTheme.shapes.extraLarge, color = Lilac.surface) {
         Row(
             Modifier.background(Brush.horizontalGradient(listOf(Lilac.surface, Color(0xFFE6D6FF))))
@@ -137,7 +147,7 @@ private fun TodayHero(profileName: String, profileAge: String?, day: LocalDate) 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 val date = day.format(todayDate).replaceFirstChar { it.titlecase(russian) }
                 Text(date, style = MaterialTheme.typography.labelLarge, color = Lilac.ink)
-                Text(profileName, style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(profile.name, style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (profileAge != null) {
                     Surface(shape = MaterialTheme.shapes.small, color = Color(0xFFFAF5FF)) {
                         Text(profileAge, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -146,7 +156,9 @@ private fun TodayHero(profileName: String, profileAge: String?, day: LocalDate) 
                 }
             }
             val density = LocalDensity.current
-            if (density.fontScale < 1.6f) HeroSun(Modifier.size(92.dp))
+            if (profile.avatar.isNotEmpty()) {
+                ProfilePhoto(profile.avatar, Modifier.size(if (density.fontScale < 1.6f) 92.dp else 62.dp).clickable(onClick = editProfile))
+            } else if (density.fontScale < 1.6f) HeroSun(Modifier.size(92.dp).clickable(onClick = editProfile))
         }
     }
 }

@@ -139,7 +139,7 @@ internal fun RestorePreviewDialog(
                     if (incoming.customFoods.isNotEmpty()) Text("Свои продукты · добавится $addedFoods")
                     if (incoming.care.isNotEmpty()) {
                         val skippedCare = incoming.care.size - carePlan.added - carePlan.changed
-                        Text("Планы и зубы — новых ${carePlan.added}, обновлений ${carePlan.changed}, пропусков $skippedCare")
+                        Text("Планы, зубы, умелки и размеры — новых ${carePlan.added}, обновлений ${carePlan.changed}, пропусков $skippedCare")
                     }
                     if (incoming.medicines.isNotEmpty()) {
                         val skippedMedicines = incoming.medicines.size - medicinePlan.added - medicinePlan.changed

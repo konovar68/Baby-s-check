@@ -44,7 +44,10 @@ abstract class DiaryDb : RoomDatabase() {
     abstract fun medical(): MedicalDao
 }
 
-data class Profile(val name: String = "Малыш", val birthday: String = "")
+data class Profile(
+    val name: String = "Малыш", val birthday: String = "",
+    val growthSex: String = "", val avatar: String = "",
+)
 data class Transfer(
     val events: List<Event>,
     val profile: Profile,
@@ -66,7 +69,10 @@ object TransferJson {
         medical: List<MedicalBackupRecord> = emptyList(), customFoods: List<String> = emptyList(),
     ): String = JSONObject().apply {
         put("format", "baby-check"); put("version", 1)
-        put("profile", JSONObject().put("name", profile.name).put("birthday", profile.birthday))
+        put("profile", JSONObject().put("name", profile.name).put("birthday", profile.birthday).apply {
+            if (profile.growthSex.isNotEmpty()) put("growthSex", profile.growthSex)
+            if (profile.avatar.isNotEmpty()) put("avatar", profile.avatar)
+        })
         put("events", JSONArray().apply { events.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("kind", e.kind); put("start", e.start); put("end", e.end ?: JSONObject.NULL)
             put("detail", e.detail); put("value", e.value ?: JSONObject.NULL); put("note", e.note); put("updated", e.updated)
@@ -83,7 +89,13 @@ object TransferJson {
     internal fun decode(root: JSONObject): Transfer {
         require(root.getString("format") == "baby-check" && root.getInt("version") == 1) { "Неподдерживаемый формат файла" }
         val p = root.getJSONObject("profile")
-        val profile = Profile(p.getString("name"), p.getString("birthday"))
+        val profile = Profile(p.getString("name"), p.getString("birthday"), p.optString("growthSex", ""), p.optString("avatar", ""))
+        require(profile.growthSex in listOf("", "boy", "girl"))
+        if (profile.avatar.isNotEmpty()) {
+            require(profile.avatar.length <= 512_000 && validJpeg(java.util.Base64.getDecoder().decode(profile.avatar))) {
+                "Некорректное фото профиля"
+            }
+        }
         require(profile.name.length <= 100)
         if (profile.birthday.isNotBlank()) require(!LocalDate.parse(profile.birthday).isAfter(LocalDate.now())) { "Дата рождения в будущем" }
         val a = root.getJSONArray("events")

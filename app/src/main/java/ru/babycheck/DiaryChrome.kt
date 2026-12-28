@@ -23,6 +23,8 @@ internal enum class DiaryScreen(val label: String, val glyph: DiaryGlyph, val ti
     PLANS("Планы", DiaryGlyph.CALENDAR, Peach),
     WELLBEING("Самочувствие", DiaryGlyph.HEART, Rose),
     MEDICAL("Медкарта", DiaryGlyph.BOOK, Sky),
+    SKILLS("Умелки", DiaryGlyph.SPARK, Butter),
+    SIZES("Размеры", DiaryGlyph.PROFILE, Rose),
     TEETH("Зубы", DiaryGlyph.TOOTH, Mint),
     FOOD("Прикорм", DiaryGlyph.FOOD, Butter),
     ADVICE("Советы", DiaryGlyph.SPARK, Sky),

@@ -38,10 +38,11 @@ internal fun DiaryDataCard(
             Text(version, style = MaterialTheme.typography.titleMedium, color = Mint.ink)
             if (ready) {
                 val teeth = remember(care) { toothRecords(care).size }
-                val plans = remember(care) { care.count { it.kind != CARE_TOOTH } }
+                val plans = remember(care) { care.count { it.kind in setOf(CARE_QUESTION, CARE_VACCINE, CARE_APPOINTMENT) } }
                 val lastEvent = remember(events) { events.maxOfOrNull(Event::start)?.let { diaryTimestamp(it) } }
                 Text("Профиль · ${profile.name}", style = MaterialTheme.typography.titleSmall)
                 Text("События · ${events.size}    Зубы · $teeth из ${babyTeeth.size}")
+                Text("Умелки · ${care.count { it.kind == CARE_SKILL }}    Размеры · ${care.count { it.kind == CARE_SIZE }}")
                 Text("Планы · $plans    Аптечка · $medicines    Медкарта · $medical")
                 if (lastEvent != null) {
                     Text("Последнее событие · $lastEvent", style = MaterialTheme.typography.bodySmall)
@@ -64,6 +65,8 @@ internal fun DiaryDataCard(
             title = { Text("Что нового в дневнике") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.22 · Как растёт малыш", style = MaterialTheme.typography.titleMedium)
+                    Text("Прогноз сна учитывает номер бодрствования. В меню появились «Умелки» и «Размеры». В профиле можно добавить фото и выбрать таблицы ВОЗ для графиков роста и веса.")
                     Text("0.3.21 · Чек-лист прикорма", style = MaterialTheme.typography.titleMedium)
                     Text("При записи прикорма видно, какие продукты получат галочки. В «Продуктах» можно показать только отмеченные позиции.")
                     Text("0.3.20 · Свои продукты", style = MaterialTheme.typography.titleMedium)

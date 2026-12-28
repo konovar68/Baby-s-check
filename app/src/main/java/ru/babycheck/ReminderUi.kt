@@ -94,7 +94,7 @@ internal fun ReminderDialog(reminders: DiaryReminders, dismiss: () -> Unit) {
                     reminders.updateWakeSettings(config.wake.copy(notify = enabled))
                     requestPermission(enabled)
                 }
-                Text("Ориентир строится по промежуткам между записанными снами за 14 дней. Напоминание ставится за 15 минут до него.", style = MaterialTheme.typography.bodySmall)
+                Text("Сравниваем одинаковые по счёту периоды бодрствования за 14 дней. Пока нет двух таких дней, используем общую медиану. Свой интервал имеет приоритет. Напоминание ставится за 15 минут до него.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(wakeMinutes, { wakeMinutes = it.filter(Char::isDigit).take(3) },
                     label = { Text("Свой интервал, мин") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))

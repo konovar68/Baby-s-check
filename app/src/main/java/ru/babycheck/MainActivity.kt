@@ -16,7 +16,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.lifecycleScope
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +25,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -115,7 +113,7 @@ private fun Diary(
     val context = LocalContext.current
     val db = store.db
     val prefs = store.prefs
-    var profile by remember { mutableStateOf(Profile(prefs.getString("name", "Малыш")!!, prefs.getString("birthday", "")!!)) }
+    var profile by remember { mutableStateOf(prefs.readProfile()) }
     val eventFlow = remember(db) { db.events().observe() }
     val loadedEvents by eventFlow.collectAsState(initial = null)
     val all = loadedEvents.orEmpty()
@@ -337,7 +335,7 @@ private fun Diary(
                         val events = db.events().all()
                         val selected = if (onlyDay) events.filter { diaryDate(it.start).toLocalDate() == selectedDay } else events
                         if (csv) TransferCsv.encode(selected, savedProfile)
-                        else if (onlyDay) TransferJson.encode(selected, savedProfile)
+                        else if (onlyDay) TransferJson.encode(selected, savedProfile.copy(avatar = ""))
                         else TransferJson.encode(selected, savedProfile, db.care().all(), db.medicines().all(), db.medicalBackup(), customFoods)
                             .also { require(it.toByteArray(Charsets.UTF_8).size <= JSON_LIMIT) { "Копия превышает 20 МБ" } }
                     }
@@ -437,14 +435,15 @@ private fun Diary(
                     val rhythm = remember(intervals, today, zone, liveSleep, now / MINUTE_MS, liveSleep != null && liveSleep < now) {
                         dayRhythm(intervals, today, now, zone, liveSleep)
                     }
-                    val wake = remember(all, now / MINUTE_MS, sleeping, reminderSettings.wake) {
-                        predictWake(all, System.currentTimeMillis(), sleeping, reminderSettings.wake)
+                    val dayChanges by store.dayChanges.collectAsState()
+                    val wake = remember(all, now / MINUTE_MS, sleeping, reminderSettings.wake, dayChanges, zone) {
+                        predictWake(all, System.currentTimeMillis(), sleeping, reminderSettings.wake, zone, store::dayBounds)
                     }
                     val nextPlan = remember(careItems, now / MINUTE_MS, zone) { nextPlannerItem(careItems, Instant.ofEpochMilli(now), zone) }
                     val latestMedicine = remember(all, now / MINUTE_MS) {
                         all.firstOrNull { it.kind == MEDICINE_GIVEN && it.start <= now }
                     }
-                    TodayView(summary, rhythm, zone, now, busy, profile.name, profileAge, activeTimer != null,
+                    TodayView(summary, rhythm, zone, now, busy, profile, ::openProfileEditor, profileAge, activeTimer != null,
                         addEvent = { openNewEvent(it, today) }, editEvent = ::editEvent,
                         quickSleep = { resetBackNavigation(); quickTimedKind = SLEEP },
                         quickFeeding = { resetBackNavigation(); showFeedingTypes = true },
@@ -490,27 +489,9 @@ private fun Diary(
                     }
                 }
             }
-            DiaryScreen.CHARTS -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                SleepChart(all, now, activeTimer?.takeIf { it.kind == SLEEP }?.start)
-                Text("Рост и вес", style = MaterialTheme.typography.titleLarge)
-                Text("Ваши измерения по датам; графики не являются медицинской оценкой.", style = MaterialTheme.typography.bodySmall)
-                listOf("Рост", "Вес").forEach { kind ->
-                    val points = all.filter { it.kind == kind && it.value != null }.sortedBy { it.start }
-                    Text("$kind (${if(kind == "Рост") "см" else "кг"})", Modifier.padding(top = 20.dp), style = MaterialTheme.typography.titleMedium)
-                    if(points.isEmpty()) Text("Добавьте измерение в дневнике") else {
-                        val chartColor = if (kind == "Рост") Lilac.ink else Peach.ink
-                        Canvas(Modifier.fillMaxWidth().height(160.dp).padding(16.dp)) {
-                            val min = points.minOf { it.value!! }; val max = points.maxOf { it.value!! }
-                            val span = (points.last().start - points.first().start).coerceAtLeast(1)
-                            val coords = points.map { Offset(if(points.size == 1) size.width/2 else ((it.start-points.first().start).toDouble()/span*size.width).toFloat(), (size.height - ((it.value!!-min)/(max-min).coerceAtLeast(1.0))*size.height).toFloat().coerceIn(4f,size.height-4)) }
-                            coords.zipWithNext().forEach { (a,b) -> drawLine(chartColor,a,b,5f) }
-                            coords.forEach { drawCircle(chartColor,6f,it) }
-                        }
-                        points.takeLast(10).forEach { Text("${diaryDate(it.start).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — ${it.value}") }
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
+            DiaryScreen.CHARTS -> ChartsPage(
+                all, now, activeTimer?.takeIf { it.kind == SLEEP }?.start, profile, ::openProfileEditor,
+            ) { openNewEvent(it, today) }
             DiaryScreen.FOOD -> FoodScreen(
                 all, today, busy, customFoods = customFoods, saveCustomFoods = ::saveCustomFoods,
                 add = { foodDay, product -> openNewEvent(SOLIDS, foodDay, product) },
@@ -522,6 +503,14 @@ private fun Diary(
             )
             DiaryScreen.MEDICAL -> MedicalHistory(
                 medicalRecords, db, medicalDraft, today, busy || loadedMedical == null, modifier = Modifier.weight(1f),
+            )
+            DiaryScreen.SKILLS -> SkillsScreen(
+                careItems, profile, today, busy || loadedCare == null,
+                ::saveCareItem, ::deleteCareItem, ::openProfileEditor, Modifier.weight(1f),
+            )
+            DiaryScreen.SIZES -> SizesScreen(
+                careItems, profile, today, busy || loadedCare == null,
+                ::saveCareItem, ::deleteCareItem, Modifier.weight(1f),
             )
             DiaryScreen.TEETH -> TeethScreen(
                 careItems, profile, today, busy || loadedCare == null,
@@ -629,7 +618,7 @@ private fun Diary(
         } }
     }
     deleting?.let { e -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить запись?") }, text = { Text("${eventKindLabel(e.kind)}, ${diaryTimestamp(e.start)}. Действие нельзя отменить без резервной копии.") }, confirmButton = { TextButton(onClick = { scope.launch { try { db.events().delete(e.id); deleting = null; store.refreshDiaryOutputs() } catch(ex: Exception) { error = "Не удалось удалить запись" } } }) { Text("Удалить") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
-    if (showProfile) ProfileEditor(profile, { showProfile = false }) { p -> profile = p; prefs.edit().putString("name",p.name).putString("birthday",p.birthday).commit(); showProfile = false }
+    if (showProfile) ProfileEditor(profile, { showProfile = false }) { p -> profile = p; prefs.writeProfile(p); showProfile = false }
     if (showBackupPassword) {
         BackupPasswordDialog(creating = true, busy, backupPasswordError, dismiss = { showBackupPassword = false }) { password ->
             busy = true
@@ -743,7 +732,7 @@ private fun Diary(
                     if (addedFoods > 0) saveCustomFoods(mergedFoods)
                     if (applyProfile) {
                         val restored = incoming.profile
-                        prefs.edit().putString("name", restored.name).putString("birthday", restored.birthday).commit()
+                        prefs.writeProfile(restored)
                         profile = restored
                     }
                     draft.preview = null
@@ -915,14 +904,4 @@ private fun EventEditor(
             note = note.trim(), dose = if (kind == MEDICINE_GIVEN) dose.trim() else "", foodObservation = food,
         ))
     }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick=onDismiss) { Text("Отмена") } })
-}
-@Composable
-private fun ProfileEditor(profile: Profile, dismiss: () -> Unit, save: (Profile) -> Unit) {
-    val context = LocalContext.current
-    var name by remember { mutableStateOf(profile.name) }
-    var birthday by remember { mutableStateOf(profile.birthday) }
-    AlertDialog(onDismissRequest=dismiss,title={Text("Профиль ребёнка")},text={Column {
-        OutlinedTextField(name,{name=it.take(100)},label={Text("Имя")})
-        TextButton(onClick={ val d=if(birthday.isBlank()) LocalDate.now() else LocalDate.parse(birthday); DatePickerDialog(context,{_,y,m,n->birthday=LocalDate.of(y,m+1,n).toString()},d.year,d.monthValue-1,d.dayOfMonth).apply { datePicker.maxDate=System.currentTimeMillis() }.show() }) { Text(if(birthday.isBlank()) "Указать дату рождения" else "Дата рождения: $birthday") }
-    }},confirmButton={TextButton(enabled=name.isNotBlank(),onClick={save(Profile(name.trim(),birthday))}){Text("Сохранить")}},dismissButton={TextButton(onClick=dismiss){Text("Отмена")}})
 }

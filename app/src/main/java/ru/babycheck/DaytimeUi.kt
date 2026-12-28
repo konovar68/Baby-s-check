@@ -101,6 +101,7 @@ internal fun DaytimeCard(rhythm: DayRhythm, now: Long, zone: ZoneId) {
                         if (morning < 0) remove("$key.rise") else putLong("$key.rise", morning)
                         if (evening < 0) remove("$key.bed") else putLong("$key.bed", evening)
                     }.apply()
+                    context.diaryStore.dayBoundsChanged()
                     rise = morning
                     bed = evening
                     edit = false

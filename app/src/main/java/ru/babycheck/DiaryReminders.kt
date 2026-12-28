@@ -107,6 +107,8 @@ internal class DiaryReminders(private val context: Context) {
         worker.launch { refreshWakeAlarm() }
     }
 
+    fun rescheduleWake() { worker.launch { refreshWakeAlarm() } }
+
     suspend fun refreshWakeAlarm(deliver: Boolean = false) {
         try {
             wakeMutex.withLock {
@@ -118,12 +120,12 @@ internal class DiaryReminders(private val context: Context) {
                 alarms.cancel(pending)
                 if (!config.wake.notify) return@withLock
                 val store = context.diaryStore
-                val events = store.db.events().recentSleep(System.currentTimeMillis() - wakeLookbackMs)
+                val events = store.db.events().recentSleep(wakeHistoryStart(System.currentTimeMillis(), ZoneId.systemDefault()))
                 if (config.wake != current.value.wake || config.quiet != current.value.quiet) return@withLock
                 val now = System.currentTimeMillis()
                 val sleeping = store.timer.value?.kind == SLEEP
                 if (sleeping) notifications.cancel(49)
-                val prediction = predictWake(events, now, sleeping, config.wake)
+                val prediction = predictWake(events, now, sleeping, config.wake, bounds = store::dayBounds)
                 val wake = prediction.wake ?: return@withLock
                 if (prefs.getLong("wake.last-notified", Long.MIN_VALUE) == wake) return@withLock
                 val at = wakeAlarmTime(prediction, now, ZoneId.systemDefault(), config.quiet) ?: return@withLock

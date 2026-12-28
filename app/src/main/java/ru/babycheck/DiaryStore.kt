@@ -43,6 +43,19 @@ internal class DiaryStore(private val context: Context) {
         .addMigrations(addCareItems, addMedicines, addPlannerRemindersAndWellbeing, addFoodObservations, addMedicalHistory).build()
     val prefs = context.getSharedPreferences("baby", Context.MODE_PRIVATE)
 
+    private val boundsVersion = MutableStateFlow(0)
+    val dayChanges = boundsVersion.asStateFlow()
+
+    fun dayBounds(day: java.time.LocalDate) = DayBounds(
+        prefs.getLong("daytime.$day.rise", -1L).takeIf { it >= 0 },
+        prefs.getLong("daytime.$day.bed", -1L).takeIf { it >= 0 },
+    )
+
+    fun dayBoundsChanged() {
+        boundsVersion.value++
+        context.diaryReminders.rescheduleWake()
+    }
+
     private val timerMutex = Mutex()
     private val active = MutableStateFlow(readTimer())
     val timer = active.asStateFlow()

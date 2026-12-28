@@ -17,14 +17,16 @@ import java.io.File
 private const val PHOTO_EDGE = 2200
 private val ocrFilesLock = Mutex()
 
-internal fun prepareMedicalPhoto(context: Context, uri: Uri): ByteArray {
+internal fun prepareMedicalPhoto(context: Context, uri: Uri): ByteArray = preparePhoto(context, uri, PHOTO_EDGE)
+
+internal fun preparePhoto(context: Context, uri: Uri, maxEdge: Int): ByteArray {
     val resolver = context.contentResolver
     val original = if (Build.VERSION.SDK_INT >= 28) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val largest = maxOf(info.size.width, info.size.height)
-            if (largest > PHOTO_EDGE) {
-                val ratio = PHOTO_EDGE.toDouble() / largest
+            if (largest > maxEdge) {
+                val ratio = maxEdge.toDouble() / largest
                 decoder.setTargetSize((info.size.width * ratio).toInt().coerceAtLeast(1),
                     (info.size.height * ratio).toInt().coerceAtLeast(1))
             }
@@ -32,7 +34,7 @@ internal fun prepareMedicalPhoto(context: Context, uri: Uri): ByteArray {
     } else {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val sample = sampleSize(bounds, PHOTO_EDGE)
+        val sample = sampleSize(bounds, maxEdge)
         val decoded = requireNotNull(resolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         })
