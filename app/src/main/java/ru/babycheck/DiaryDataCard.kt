@@ -65,6 +65,8 @@ internal fun DiaryDataCard(
             title = { Text("Что нового в дневнике") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.25 · Прогулки", style = MaterialTheme.typography.titleMedium)
+                    Text("На экране «Сегодня» запустите прогулку. Если малыш уснёт, включите таймер сна отдельно. Завершайте их в любом порядке. В сводке видно, сколько времени на улице малыш спал.")
                     Text("0.3.24 · Компактные виджеты сна", style = MaterialTheme.typography.titleMedium)
                     Text("«Сон» занимает 2×2 ячейки. Карандаш открывает ручную запись. «Таймер сна» помещается в один ряд 2×1. Если старый виджет остался большим, зажмите его и потяните за края или добавьте заново.")
                     Text("0.3.23 · Прикорм и аппетит", style = MaterialTheme.typography.titleMedium)

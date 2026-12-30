@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
-val kinds = listOf("Сон", "Грудное кормление", "Смесь", "Подгузник", "Прикорм", "Купание", "Рост", "Вес") + wellbeingKinds
+val kinds = listOf("Сон", "Грудное кормление", "Смесь", "Подгузник", "Прикорм", WALK, "Купание", "Рост", "Вес") + wellbeingKinds
 @Entity(tableName = "events")
 data class Event(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
@@ -115,7 +115,7 @@ object TransferJson {
                 require(e.value == null || (e.value.isFinite() && e.value > 0))
                 require(e.detail.length <= 1000 && e.note.length <= 10000)
                 require(e.kind !in listOf("Рост", "Вес", "Смесь") || e.value != null) { "Не указано измерение" }
-                require(e.kind !in listOf("Сон", "Грудное кормление") || e.end != null) { "Не указано окончание" }
+                require(e.kind !in timedKinds || e.end != null) { "Не указано окончание" }
                 require(!e.refused || (e.value == null && e.foodObservation?.portion.isNullOrEmpty()))
                 require(e.kind != SOLIDS || e.refused || e.detail.isNotBlank()) { "Не указан продукт" }
                 require(e.kind != "Грудное кормление" || e.detail in listOf("Левая", "Правая"))

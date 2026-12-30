@@ -36,6 +36,38 @@ class DiarySmokeTest {
         ui.onNodeWithText("Начать").assertIsDisplayed()
     }
 
+    @Test fun sleepContinuesWhenWalkEndsAfterRecreation() {
+        val store = ui.activity.applicationContext.diaryStore
+        check(store.walk.value == null && store.timer.value == null)
+        val ids = mutableSetOf<String>()
+        try {
+            ui.onNodeWithTag("walk-toggle").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.walk.value != null }
+            val walk = checkNotNull(store.walk.value)
+            ids.add(walk.id)
+            ui.waitUntil(10000) { ui.onAllNodes(hasTestTag("quick-sleep") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("quick-sleep").performScrollTo().performClick()
+            ui.onNodeWithText("Начать таймер сна").performClick()
+            ui.waitUntil(10000) { store.timer.value?.kind == SLEEP }
+            val sleep = checkNotNull(store.timer.value)
+            ids.add(sleep.id)
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithTag("walk-toggle").assertTextEquals("Завершить").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.walk.value == null }
+            org.junit.Assert.assertEquals(sleep, store.timer.value)
+            ui.waitUntil(10000) { ui.onAllNodes(hasText("Завершить и сохранить") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Завершить и сохранить").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.timer.value == null }
+            val saved = runBlocking { store.db.events().all().filter { it.id in ids } }
+            org.junit.Assert.assertEquals(setOf(WALK, SLEEP), saved.map { it.kind }.toSet())
+        } finally {
+            runBlocking {
+                ids.forEach { store.finishTimer(it); store.db.events().delete(it) }
+                store.refreshDiaryOutputs()
+            }
+        }
+    }
+
     @Test fun feedingOffersThreeTypesAndOpensTheSelectedEditor() {
         ui.onNodeWithText("Кормление").performClick()
         ui.onNodeWithText(BREASTFEEDING).assertIsDisplayed()

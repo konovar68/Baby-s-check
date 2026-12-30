@@ -55,6 +55,7 @@ internal fun TodayView(
     latestMedicine: Event?,
     openWellbeing: () -> Unit,
     timerCard: @Composable () -> Unit,
+    walkCard: @Composable () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 20.dp),
@@ -62,6 +63,7 @@ internal fun TodayView(
     ) {
         TodayHero(profile, editProfile, profileAge, summary.day)
         TodayActions(summary, rhythm.duration(RhythmKind.SLEEP), busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
+        walkCard()
         if (timerActive) timerCard()
         DaytimeCard(rhythm, now, zone)
         TodayRecordCard(wake.window?.let { "$it-е бодрствование" } ?: "Бодрствование", DiaryGlyph.SUN, Butter, busy) {
@@ -355,6 +357,42 @@ internal fun DiaryTimerCard(
                 Text("$label · ${diaryDuration(now - active.start)}", style = MaterialTheme.typography.titleMedium)
                 Text("Начало · ${diaryTimestamp(active.start)}", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { finish(active.id) }, enabled = !busy) { Text("Завершить и сохранить") }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WalkCard(
+    active: DiaryTimer?, totals: WalkDay, now: Long, busy: Boolean,
+    start: () -> Unit, finish: (String) -> Unit, manual: () -> Unit,
+) {
+    val tint = if (active == null) Sky else Mint
+    Card(Modifier.fillMaxWidth().testTag("walk-card"),
+        colors = CardDefaults.cardColors(containerColor = tint.surface)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiarySticker(DiaryGlyph.WALK, tint, Modifier.size(36.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(WALK, style = MaterialTheme.typography.titleMedium)
+                    if (active != null) Text(walkClock(now - active.start), color = tint.ink,
+                        style = MaterialTheme.typography.titleLarge)
+                }
+                Button(onClick = { if (active == null) start() else finish(active.id) },
+                    enabled = !busy, modifier = Modifier.testTag("walk-toggle"),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(if (active == null) "Гулять" else "Завершить")
+                }
+            }
+            if (totals.outside > 0) Text("Сегодня · ${totals.label()}", style = MaterialTheme.typography.bodyMedium, color = tint.ink)
+            if (active != null) {
+                Text("С ${diaryDate(active.start).format(sleepClock)} · Таймер сна работает отдельно",
+                    style = MaterialTheme.typography.bodySmall, color = tint.ink)
+            } else {
+                TextButton(onClick = manual, enabled = !busy, modifier = Modifier.testTag("walk-manual")) {
+                    Text("Записать прогулку вручную")
+                }
             }
         }
     }

@@ -164,6 +164,7 @@ private fun Diary(
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val today by remember { derivedStateOf { diaryDate(now).toLocalDate() } }
     val activeTimer by store.timer.collectAsState()
+    val activeWalk by store.walk.collectAsState()
     val reminderSettings by context.diaryReminders.settings.collectAsState()
     var timerKind by remember { mutableStateOf(prefs.getString("timerKind", SLEEP) ?: SLEEP) }
     var timerSide by remember { mutableStateOf(prefs.getString("timerSide", LEFT) ?: LEFT) }
@@ -371,6 +372,15 @@ private fun Diary(
             selectKind = { timerKind = it }, selectSide = { timerSide = it },
             start = { startDiaryTimer(timerKind, timerSide) }, finish = ::finishDiaryTimer)
     }
+    val walkCard: @Composable () -> Unit = {
+        val zone = ZoneId.systemDefault()
+        val totals = remember(all, today, zone, activeWalk, activeTimer, now / MINUTE_MS) {
+            walkDay(all, today, zone, now, activeWalk, activeTimer)
+        }
+        WalkCard(activeWalk, totals, now, busy,
+            start = { resetBackNavigation(); startDiaryTimer(WALK, "") },
+            finish = ::finishDiaryTimer, manual = { openNewEvent(WALK, today) })
+    }
     val profileAge = remember(profile.birthday, today) {
         profile.birthday.takeIf(String::isNotBlank)?.let {
             val age = Period.between(LocalDate.parse(it), today)
@@ -456,7 +466,7 @@ private fun Diary(
                             openPlannerDay = nextPlan?.day ?: today.toString()
                             selectScreen(DiaryScreen.PLANS)
                         },
-                        latestMedicine = latestMedicine, openWellbeing = { selectScreen(DiaryScreen.WELLBEING) }, timerCard = timerCard)
+                        latestMedicine = latestMedicine, openWellbeing = { selectScreen(DiaryScreen.WELLBEING) }, timerCard = timerCard, walkCard = walkCard)
                 }
             }
             DiaryScreen.DIARY -> if (showHistorySearch) {
@@ -472,12 +482,17 @@ private fun Diary(
                     TextButton(onClick = { day = day.plusDays(1) }) { Text("День ›") }
                 }
                 val sleep = remember(all, day) { sleepDay(all, day).totalMs }
+                val walkTotals = remember(all, day, ZoneId.systemDefault()) { walkDay(all, day, ZoneId.systemDefault()) }
                 val visibleEntries = remember(entries, diaryKind) {
                     diaryKind?.let { kind -> entries.filter { it.kind == kind } } ?: entries
                 }
                 Text("Сон за сутки: ${diaryDuration(sleep)} · Кормлений: ${entries.count { it.kind in feedingKinds && !it.refused }} · Подгузников: ${entries.count { it.kind == DIAPER }}", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("diary-timeline"), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    if (walkTotals.outside > 0) item {
+                        Text(walkTotals.label(), style = MaterialTheme.typography.bodyMedium, color = Sky.ink)
+                    }
                     item { timerCard() }
+                    if (activeWalk != null) item { walkCard() }
                     item {
                         Button(onClick = { openNewEvent(SLEEP, day) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("+ Добавить событие") }
                     }
@@ -556,7 +571,7 @@ private fun Diary(
                 )
                 Text("Резервная копия", style = MaterialTheme.typography.titleLarge)
                 Text("Сохраните копию перед переносом на другой телефон или удалением приложения.")
-                if (activeTimer != null) Text("Завершите таймер, чтобы сессия попала в копию.", style = MaterialTheme.typography.bodySmall)
+                if (activeTimer != null || activeWalk != null) Text("В копию попадут только завершённые записи. Сначала остановите активные таймеры.", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { backupPasswordError = null; showBackupPassword = true }, enabled = !busy) { Text("Создать копию с паролем") }
                 OutlinedButton(onClick = { export(false) }, enabled = !busy) { Text("Создать обычную копию JSON") }
                 OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }, enabled = !busy) { Text("Восстановить из копии") }
@@ -841,7 +856,7 @@ private fun EventEditor(
                 }
             }
             MomentPicker(if (kind in wellbeingKinds) "Дата и время" else "Начало", start) { start = it }
-            if(kind in listOf("Сон", "Грудное кормление")) MomentPicker("Окончание",end) { end = it }
+            if (kind in timedKinds) MomentPicker("Окончание",end) { end = it }
             when(kind) {
                 "Грудное кормление" -> Row { listOf("Левая", "Правая").forEach { s -> FilterChip(detail == s,{detail = s},label = { Text(s) }) } }
                 SOLIDS -> {
@@ -895,10 +910,12 @@ private fun EventEditor(
         }
     }, confirmButton = { TextButton(onClick = {
         val numeric = if (refused) null else value.replace(',','.').toDoubleOrNull()
-        val timed = kind in listOf("Сон","Грудное кормление")
+        val timed = kind in timedKinds
         val food = if (kind == SOLIDS) FoodObservation(enteredIngredients(ingredients), foodReaction,
             if (refused) "" else portion.trim(), meal, appetite, milk).takeUnless { it == FoodObservation() } else null
         error = when {
+            kind == WALK && end > System.currentTimeMillis() -> "Укажите фактическое время окончания прогулки"
+            kind == WALK && end == start -> "Укажите, когда закончилась прогулка"
             timed && end < start -> "Окончание не может быть раньше начала"
             (kind in wellbeingKinds || kind == SOLIDS) && start > System.currentTimeMillis() -> "Укажите время фактического события"
             kind == TEMPERATURE && !validTemperature(numeric) -> "Проверьте значение температуры в °C"
