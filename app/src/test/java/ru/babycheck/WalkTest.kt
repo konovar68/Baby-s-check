@@ -96,8 +96,8 @@ class WalkTest {
         val walk = DiaryTimer("walk", WALK, from, "")
         val breast = DiaryTimer("breast", BREASTFEEDING, from, RIGHT)
         assertEquals(WalkDay(23 * 60 * MINUTE_MS, 0), walkDay(emptyList(), dst, berlin, end, walk, breast))
-        assertEquals("01:02:03", walkClock(3723000))
-        assertEquals("00:00:00", walkClock(-100))
+        assertEquals("01:02:03", durationClock(3723000))
+        assertEquals("00:00:00", durationClock(-100))
     }
 
     @Test fun exportPreservesWalkTimesAndRejectsMissingEnd() {

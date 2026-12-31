@@ -65,31 +65,10 @@ internal fun TodayView(
         TodayActions(summary, rhythm.duration(RhythmKind.SLEEP), busy, quickSleep, quickFeeding, { addEvent(DIAPER) })
         walkCard()
         if (timerActive) timerCard()
-        DaytimeCard(rhythm, now, zone)
         TodayRecordCard(wake.window?.let { "$it-е бодрствование" } ?: "Бодрствование", DiaryGlyph.SUN, Butter, busy) {
-            when {
-                sleeping -> Text("Таймер сна запущен", style = MaterialTheme.typography.bodyMedium)
-                wake.wake == null -> Text("Прогноз появится после пробуждения", style = MaterialTheme.typography.bodyMedium)
-                else -> {
-                    Text("С последнего записанного пробуждения · ${diaryDuration(now - wake.wake)}", style = MaterialTheme.typography.bodyMedium)
-                    val target = wake.target
-                    val message = when {
-                        target == null -> "Для ориентира нужны три промежутка между снами за последние 14 дней. Свой интервал можно указать в напоминаниях."
-                        target <= now -> "Расчётное время сна уже прошло"
-                        else -> "Сон около ${diaryDate(target).format(sleepClock)} · через ${diaryDuration(target - now)}"
-                    }
-                    Text(message, style = MaterialTheme.typography.titleMedium)
-                    if (target != null) {
-                        val basis = when {
-                            wake.manual -> "Интервал задан вручную"
-                            wake.sampleDays > 0 -> "По ${wake.window}-му ВБ за ${wake.sampleDays} дн. из последних 14"
-                            else -> "По всем промежуткам, пока мало похожих дней"
-                        }
-                        Text("$basis · ${diaryDuration(target - wake.wake)}", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            WakeStatus(wake, sleeping, now, zone, busy)
         }
+        DaytimeCard(rhythm, now, zone)
         PinSleepTimer()
 
         val planTime = nextPlan?.let { plan ->
@@ -376,7 +355,7 @@ internal fun WalkCard(
                 DiarySticker(DiaryGlyph.WALK, tint, Modifier.size(36.dp))
                 Column(Modifier.weight(1f)) {
                     Text(WALK, style = MaterialTheme.typography.titleMedium)
-                    if (active != null) Text(walkClock(now - active.start), color = tint.ink,
+                    if (active != null) Text(durationClock(now - active.start), color = tint.ink,
                         style = MaterialTheme.typography.titleLarge)
                 }
                 Button(onClick = { if (active == null) start() else finish(active.id) },

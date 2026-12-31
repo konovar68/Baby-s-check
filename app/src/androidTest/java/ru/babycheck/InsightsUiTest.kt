@@ -18,6 +18,21 @@ import java.time.ZoneId
 @RunWith(AndroidJUnit4::class)
 class InsightsUiTest {
     @get:Rule val ui = createComposeRule()
+    @Test fun wakeCounterTicksPastForecastAndStopsDuringSleep() {
+        val now = mutableStateOf(119000L)
+        val sleeping = mutableStateOf(false)
+        ui.setContent {
+            MaterialTheme {
+                Column { WakeStatus(WakePrediction(0L, 120000L, null), sleeping.value, now.value, ZoneId.of("UTC"), false) }
+            }
+        }
+        ui.onNodeWithTag("sleep-countdown").assertTextEquals("До сна · 00:00:01")
+        ui.runOnIdle { now.value = 122000L }
+        ui.onNodeWithTag("sleep-countdown").assertTextEquals("После расчётного времени · 00:00:02")
+        ui.runOnIdle { sleeping.value = true }
+        ui.onNodeWithTag("sleep-countdown").assertDoesNotExist()
+    }
+
     @Test fun sleepChartDisplaysDailySegmentsAndChangesRange() {
         val start = LocalDate.of(2026, 12, 11).atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val events = listOf(Event(kind = SLEEP, start = start, end = start + 120 * MINUTE_MS))

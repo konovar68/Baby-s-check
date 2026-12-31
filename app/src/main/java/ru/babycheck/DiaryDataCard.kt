@@ -65,6 +65,8 @@ internal fun DiaryDataCard(
             title = { Text("Что нового в дневнике") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("0.3.26 · Прогноз сна", style = MaterialTheme.typography.titleMedium)
+                    Text("Отсчёт начинается с последнего пробуждения, даже если утренний подъём пропущен. После расчётного времени видно, сколько уже прошло. Интервал можно настроить на главной.")
                     Text("0.3.25 · Прогулки", style = MaterialTheme.typography.titleMedium)
                     Text("На экране «Сегодня» запустите прогулку. Если малыш уснёт, включите таймер сна отдельно. Завершайте их в любом порядке. В сводке видно, сколько времени на улице малыш спал.")
                     Text("0.3.24 · Компактные виджеты сна", style = MaterialTheme.typography.titleMedium)

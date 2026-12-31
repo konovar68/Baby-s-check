@@ -12,6 +12,7 @@ internal data class WakeSettings(val notify: Boolean = false, val intervalMinute
 internal data class WakePrediction(
     val wake: Long?, val target: Long?, val learnedMinutes: Int?,
     val window: Int? = null, val sampleDays: Int = 0, val manual: Boolean = false,
+    val bedtime: Long? = null,
 )
 
 internal data class DayBounds(val rise: Long? = null, val bed: Long? = null)
@@ -37,12 +38,22 @@ internal fun predictWake(
         return dayRhythm(sleeps, day, now, zone).daytime(now, zone, limits.rise, limits.bed)
     }
 
+    // The last real wake starts the clock, even without a recorded morning or after a late nap.
+    val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val limits = bounds(today)
+    val rise = limits.rise?.takeIf { it in midnight..now }
+    val lastEnd = sleeps.lastOrNull()?.end
+    val previous = bounds(today.minusDays(1))
+    val recentRise = previous.rise?.takeIf { it < midnight && it >= now - 480 * MINUTE_MS }
+    val wake = listOfNotNull(rise, recentRise, lastEnd?.takeIf {
+        it >= midnight || it >= now - 480 * MINUTE_MS
+    }).maxOrNull()
+    val bed = limits.bed?.takeIf { it in midnight..now }
+        ?: previous.bed?.takeIf { wake != null && wake < midnight && it < midnight }
+    if (bed != null && (wake == null || wake <= bed)) return WakePrediction(null, null, null, bedtime = bed)
+    if (wake == null) return WakePrediction(null, null, null)
     val current = daytime(today)
-    if (current.bedtime != null) return WakePrediction(null, null, null)
-    val wake = current.segments.lastOrNull { it.kind == RhythmKind.SLEEP }?.end ?: current.wake
-        ?: sleeps.lastOrNull()?.end?.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == today }
-        ?: return WakePrediction(null, null, null)
-    val window = current.wake?.let { current.naps + 1 }
+    val window = if (current.wake != null && !current.partial && current.bedtime == null) current.naps + 1 else null
     val same = mutableListOf<Long>()
     val all = mutableListOf<Long>()
     for (offset in 1..HISTORY_DAYS) {
@@ -56,12 +67,11 @@ internal fun predictWake(
             val minutes = segment.duration / MINUTE_MS
             if (minutes !in 15..480) continue
             all.add(minutes)
-            if (ordinal == window) same.add(minutes)
+            if (!past.partial && ordinal == window) same.add(minutes)
         }
     }
     // Preserve the initial estimate before a full day of sleep history is available.
-    if (all.isEmpty()) {
-        val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    if (all.size < 3 && same.size < 2) {
         all.addAll(sleeps.zipWithNext { a, b -> if (a.end >= midnight) (b.start - a.end) / MINUTE_MS else 0L }
             .filter { it in 15..480 })
     }
@@ -86,4 +96,13 @@ internal fun wakeAlarmTime(
     val first = Instant.ofEpochMilli(maxOf(now, target - LEAD_MINUTES * MINUTE_MS))
     val adjusted = quiet.endOfQuietPeriod(first, zone) ?: first
     return adjusted.toEpochMilli().takeIf { it < target }
+}
+
+internal fun sleepCountdown(target: Long, now: Long): String {
+    val remaining = target - now
+    return when {
+        remaining > 0 -> "До сна · ${durationClock(remaining + 999)}"
+        remaining > -1000 -> "Расчётное время сна наступило"
+        else -> "После расчётного времени · ${durationClock(-remaining)}"
+    }
 }

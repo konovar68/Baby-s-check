@@ -23,10 +23,11 @@ private val clock = DateTimeFormatter.ofPattern("HH:mm")
 internal fun DaytimeCard(rhythm: DayRhythm, now: Long, zone: ZoneId) {
     val context = LocalContext.current
     val prefs = context.diaryStore.prefs
+    val changes by context.diaryStore.dayChanges.collectAsState()
     val key = "daytime.${rhythm.day}"
-    var rise by remember(key) { mutableLongStateOf(prefs.getLong("$key.rise", -1L)) }
-    var bed by remember(key) { mutableLongStateOf(prefs.getLong("$key.bed", -1L)) }
-    val result = remember(rhythm, rise, bed, zone, now / MINUTE_MS) {
+    var rise by remember(key, changes) { mutableLongStateOf(prefs.getLong("$key.rise", -1L)) }
+    var bed by remember(key, changes) { mutableLongStateOf(prefs.getLong("$key.bed", -1L)) }
+    val result = remember(rhythm, rise, bed, zone, now) {
         rhythm.daytime(now, zone, rise, bed)
     }
     var edit by remember(key) { mutableStateOf(false) }
@@ -40,13 +41,16 @@ internal fun DaytimeCard(rhythm: DayRhythm, now: Long, zone: ZoneId) {
                 val range = when {
                     result.wake == null -> "Дневной режим"
                     result.bedtime != null -> "День · ${time(result.wake)} — ${time(result.bedtime)}"
+                    result.partial -> "По записям с ${time(result.wake)}"
                     else -> "С подъёма в ${time(result.wake)}"
                 }
                 Text(range, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { edit = true }) { Text("Уточнить") }
             }
             if (result.wake == null) {
-                Text("Нет утреннего пробуждения. Завершите ночной сон или укажите время подъёма.", style = MaterialTheme.typography.bodyMedium)
+                Text(if (rhythm.segments.any { it.kind == RhythmKind.SLEEP && it.ongoing })
+                    "Идёт сон. Дневной режим появится после пробуждения."
+                else "За этот день пока нет подъёма для дневной сводки.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RhythmTotal("Дневной сон", result.sleepMs, Lilac, DiaryGlyph.MOON, Modifier.weight(1f), showZero = true)
@@ -58,6 +62,7 @@ internal fun DaytimeCard(rhythm: DayRhythm, now: Long, zone: ZoneId) {
                     result.segments.lastOrNull()?.kind == RhythmKind.SLEEP -> "сейчас спит"
                     else -> "включая текущее бодрствование"
                 }
+                if (result.partial) Text("Учтено время с первого известного пробуждения. Для полной сводки можно уточнить утренний подъём.", style = MaterialTheme.typography.bodySmall)
                 Text("Дневных снов · ${result.naps} · $status", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -83,7 +88,7 @@ internal fun DaytimeCard(rhythm: DayRhythm, now: Long, zone: ZoneId) {
             title = { Text("Границы дня") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Автоматически берём первое пробуждение с 05:00 до полудня. Ночным считаем первый сон с 19:00 или сон, который продолжается за полночь.")
+                    Text("Автоматически берём первое пробуждение с 05:00 до полудня. Если подъём не записан, показываем доступную часть дня. После завершения вечернего сна отсчёт возобновляется. В прошедших днях граница ночи определяется с 19:00 или по сну через полночь.")
                     OutlinedButton(onClick = { pick(morning.takeIf { it >= 0 } ?: preview.wake, 6) { morning = it } }) {
                         Text("Подъём · " + if (morning >= 0) time(morning) else "авто")
                     }

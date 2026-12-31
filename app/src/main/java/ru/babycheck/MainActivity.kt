@@ -183,7 +183,10 @@ private fun Diary(
         resetBackNavigation()
         tab = screen
     }
-    LifecycleStartEffect(Unit) { onStopOrDispose { resetBackNavigation() } }
+    LifecycleStartEffect(Unit) {
+        now = System.currentTimeMillis()
+        onStopOrDispose { resetBackNavigation() }
+    }
     fun openProfileEditor() {
         resetBackNavigation()
         showProfile = true
@@ -446,7 +449,8 @@ private fun Diary(
                         sleepIntervals(all.filter { it.end != null && it.end <= cutoff }, Long.MIN_VALUE, Long.MAX_VALUE)
                     }
                     val rhythm = remember(intervals, today, zone, liveSleep, now / MINUTE_MS, liveSleep != null && liveSleep < now) {
-                        dayRhythm(intervals, today, now, zone, liveSleep)
+                        // A just-saved event can be newer than the last one-second UI tick.
+                        dayRhythm(intervals, today, System.currentTimeMillis(), zone, liveSleep)
                     }
                     val dayChanges by store.dayChanges.collectAsState()
                     val wake = remember(all, now / MINUTE_MS, sleeping, reminderSettings.wake, dayChanges, zone) {

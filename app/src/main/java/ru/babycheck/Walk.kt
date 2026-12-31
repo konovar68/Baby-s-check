@@ -43,7 +43,7 @@ internal fun walkDay(
     return WalkDay(walks.sumOf { it.end - it.start }, asleep)
 }
 
-internal fun walkClock(duration: Long): String {
+internal fun durationClock(duration: Long): String {
     val seconds = duration.coerceAtLeast(0) / 1000
     return String.format(Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
