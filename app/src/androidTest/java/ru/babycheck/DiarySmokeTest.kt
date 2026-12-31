@@ -36,6 +36,38 @@ class DiarySmokeTest {
         ui.onNodeWithText("Начать").assertIsDisplayed()
     }
 
+    @Test fun sleepContinuesWhenWalkEndsAfterRecreation() {
+        val store = ui.activity.applicationContext.diaryStore
+        check(store.walk.value == null && store.timer.value == null)
+        val ids = mutableSetOf<String>()
+        try {
+            ui.onNodeWithTag("walk-toggle").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.walk.value != null }
+            val walk = checkNotNull(store.walk.value)
+            ids.add(walk.id)
+            ui.waitUntil(10000) { ui.onAllNodes(hasTestTag("quick-sleep") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("quick-sleep").performScrollTo().performClick()
+            ui.onNodeWithText("Начать таймер сна").performClick()
+            ui.waitUntil(10000) { store.timer.value?.kind == SLEEP }
+            val sleep = checkNotNull(store.timer.value)
+            ids.add(sleep.id)
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithTag("walk-toggle").assertTextEquals("Завершить").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.walk.value == null }
+            org.junit.Assert.assertEquals(sleep, store.timer.value)
+            ui.waitUntil(10000) { ui.onAllNodes(hasText("Завершить и сохранить") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Завершить и сохранить").performScrollTo().performClick()
+            ui.waitUntil(10000) { store.timer.value == null }
+            val saved = runBlocking { store.db.events().all().filter { it.id in ids } }
+            org.junit.Assert.assertEquals(setOf(WALK, SLEEP), saved.map { it.kind }.toSet())
+        } finally {
+            runBlocking {
+                ids.forEach { store.finishTimer(it); store.db.events().delete(it) }
+                store.refreshDiaryOutputs()
+            }
+        }
+    }
+
     @Test fun feedingOffersThreeTypesAndOpensTheSelectedEditor() {
         ui.onNodeWithText("Кормление").performClick()
         ui.onNodeWithText(BREASTFEEDING).assertIsDisplayed()
@@ -43,6 +75,30 @@ class DiarySmokeTest {
         ui.onNodeWithText(FORMULA).performClick()
         ui.onNodeWithText("Смесь ▾").assertIsDisplayed()
         ui.onNodeWithText("Объём, мл").assertIsDisplayed()
+    }
+
+    @Test fun declinedLunchWithoutDishIsSavedAndReopensWithMilkAnswer() {
+        val dao = ui.activity.applicationContext.diaryStore.db.events()
+        val ids = runBlocking { dao.all().map { it.id }.toSet() }
+        try {
+            ui.onNodeWithText("Кормление").performClick()
+            ui.onNodeWithText(SOLIDS).performClick()
+            ui.onNodeWithText("Обед").performScrollTo().performClick()
+            ui.onNodeWithText("Отказ").performScrollTo().performClick()
+            ui.onNodeWithText("ГВ").performScrollTo().performClick()
+            ui.onNodeWithText("Сохранить").performClick()
+            ui.waitUntil(10000) { runBlocking { dao.all().any { it.id !in ids && it.refused } } }
+            val saved = runBlocking { dao.all().single { it.id !in ids && it.refused } }
+            org.junit.Assert.assertEquals(Meal.LUNCH, saved.foodObservation?.meal)
+            org.junit.Assert.assertEquals(Milk.BREAST, saved.foodObservation?.milk)
+            org.junit.Assert.assertTrue(saved.detail.isBlank())
+            openSection("Прикорм")
+            ui.onNodeWithText("Аппетит").performClick()
+            ui.onNodeWithText("＋ Записать · Обед").assertExists()
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Обед · Отказ · После сна · ГВ"))
+        } finally {
+            runBlocking { dao.all().filter { it.id !in ids && it.refused }.forEach { dao.delete(it.id) } }
+        }
     }
 
     @Test fun diaperOpensItsTypePickerDirectly() {
@@ -130,6 +186,17 @@ class DiarySmokeTest {
                 if (previous == null) dao.delete(tooth.id) else dao.put(previous)
             }
         }
+    }
+
+    @Test fun dataShowsInstalledVersionAndChangeHistory() {
+        val menu = ui.onNodeWithContentDescription("Открыть меню")
+        if (menu.isDisplayed()) menu.performClick()
+        ui.onNode(hasText("Данные") and hasClickAction()).performScrollTo().performClick()
+        ui.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Что нового").performScrollTo().performClick()
+        ui.onNodeWithText("Что нового в дневнике").assertIsDisplayed()
+        ui.onNodeWithText("Понятно").performClick()
+        ui.onNodeWithText("Восстановить из копии").performScrollTo().assertIsDisplayed()
     }
 
     private fun openSection(label: String) {

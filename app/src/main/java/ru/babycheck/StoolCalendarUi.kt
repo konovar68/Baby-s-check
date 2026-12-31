@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -49,6 +50,7 @@ private val calendarMonthName = DateTimeFormatter.ofPattern("LLLL yyyy", calenda
 private val calendarDayName = DateTimeFormatter.ofPattern("d MMMM", calendarLocale)
 private val calendarFullDayName = DateTimeFormatter.ofPattern("d MMMM yyyy", calendarLocale)
 private val weekdays = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+private const val STOOL_MARKER = "💩"
 
 @Composable
 internal fun StoolCalendar(
@@ -83,12 +85,12 @@ internal fun StoolCalendar(
             }
         }
         item {
-            MarkedMonthCalendar(day, today, { records[it].orEmpty().size }) {
+            MarkedMonthCalendar(day, today, count = { records[it].orEmpty().size }, markerEmoji = STOOL_MARKER) {
                 selectedEpochDay = it.toEpochDay()
             }
         }
         item {
-            Text("Точкой отмечен день с записью", style = MaterialTheme.typography.bodySmall)
+            Text("$STOOL_MARKER — день, когда малыш покакал", style = MaterialTheme.typography.bodySmall)
         }
         item {
             Text(day.format(calendarDayName), style = MaterialTheme.typography.titleMedium)
@@ -105,6 +107,7 @@ internal fun MarkedMonthCalendar(
     lastDay: LocalDate? = null,
     count: (LocalDate) -> Int,
     reaction: (LocalDate) -> Boolean = { false },
+    markerEmoji: String? = null,
     select: (LocalDate) -> Unit,
 ) {
     val month = YearMonth.from(day)
@@ -139,7 +142,7 @@ internal fun MarkedMonthCalendar(
                         } else {
                             CalendarDay(
                                 date, count(date), date == day, lastDay == null || date <= lastDay, reaction(date),
-                                Modifier.weight(1f), onClick = { select(date) },
+                                Modifier.weight(1f), markerEmoji, onClick = { select(date) },
                             )
                         }
                     }
@@ -157,7 +160,10 @@ private fun CalendarMonthButton(arrow: String, description: String, enabled: Boo
 }
 
 @Composable
-private fun CalendarDay(date: LocalDate, count: Int, isSelected: Boolean, enabled: Boolean, reaction: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun CalendarDay(
+    date: LocalDate, count: Int, isSelected: Boolean, enabled: Boolean, reaction: Boolean,
+    modifier: Modifier, markerEmoji: String?, onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val foreground = when {
         !enabled -> colors.onSurface.copy(alpha = 0.38f)
@@ -179,13 +185,22 @@ private fun CalendarDay(date: LocalDate, count: Int, isSelected: Boolean, enable
         verticalArrangement = Arrangement.Center,
     ) {
         Text(date.dayOfMonth.toString(), Modifier.clearAndSetSemantics {}, color = foreground)
-        Box(
-            Modifier.size(5.dp)
-                .background(when {
-                    reaction -> colors.error
-                    count > 0 -> colors.primary
-                    else -> Color.Transparent
-                }, CircleShape),
-        )
+        if (markerEmoji != null) {
+            // Reserve the same line under every date, including unmarked days.
+            Text(
+                if (count > 0) markerEmoji else " ",
+                modifier = Modifier.clearAndSetSemantics {},
+                fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1,
+            )
+        } else {
+            Box(
+                Modifier.size(5.dp)
+                    .background(when {
+                        reaction -> colors.error
+                        count > 0 -> colors.primary
+                        else -> Color.Transparent
+                    }, CircleShape),
+            )
+        }
     }
 }

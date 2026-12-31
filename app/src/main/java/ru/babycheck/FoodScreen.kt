@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,7 +28,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private enum class FoodTab(val label: String) {
-    PRODUCTS("Продукты"), ALLERGENS("Аллергены"), CALENDAR("Календарь"), HISTORY("История")
+    PRODUCTS("Продукты"), ALLERGENS("Аллергены"), CALENDAR("Календарь"), HISTORY("История"), APPETITE("Аппетит")
 }
 
 private val foodDate = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -36,14 +39,20 @@ internal fun FoodScreen(
     events: List<Event>,
     today: LocalDate,
     busy: Boolean,
+    customFoods: List<String>,
+    saveCustomFoods: (List<String>) -> Unit,
     add: (LocalDate, String) -> Unit,
     edit: (Event) -> Unit,
     delete: (Event) -> Unit,
     modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    recordMeal: (Meal) -> Unit = { add(today, "") },
+    reminders: () -> Unit = {},
 ) {
+    var meal by rememberSaveable { mutableStateOf(Meal.LUNCH) }
     val foods = remember(events) { events.filter { it.kind == SOLIDS } }
-    val traces = remember(foods) { productObservations(foods) }
-    val checklist = remember(traces) { FoodChecklist(traces) }
+    val traces = remember(foods, customFoods) { productObservations(foods, customFoods) }
+    val checklist = remember(traces, customFoods) { FoodChecklist(traces, customFoods) }
     var selected by rememberSaveable { mutableStateOf(FoodTab.PRODUCTS) }
     var calendarDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
@@ -56,15 +65,20 @@ internal fun FoodScreen(
             }
         }
         Button(
-            onClick = { add(if (selected == FoodTab.CALENDAR) day else today, "") },
+            onClick = {
+                if (selected == FoodTab.APPETITE) recordMeal(meal)
+                else add(if (selected == FoodTab.CALENDAR) day else today, "")
+            },
             enabled = !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        ) { Text("＋ Записать прикорм") }
+        ) { Text(if (selected == FoodTab.APPETITE) "＋ Записать · ${meal.title}" else "＋ Записать прикорм") }
         when (selected) {
             FoodTab.PRODUCTS -> ProductChecklist(
-                checklist, traces, busy, open = { opened = it }, mark = { add(today, it) }, modifier = Modifier.weight(1f).imePadding(),
+                checklist, traces, busy, open = { opened = it }, mark = { add(today, it) },
+                saveProduct = { saveCustomFoods(customFoods + it) }, modifier = Modifier.weight(1f).imePadding(),
             )
             FoodTab.ALLERGENS -> AllergenChecklist(checklist, traces, busy, { opened = it }, Modifier.weight(1f).imePadding())
             FoodTab.CALENDAR -> FoodCalendar(foods, day, today, busy, { calendarDay = it.toEpochDay() }, edit, delete, Modifier.weight(1f))
+            FoodTab.APPETITE -> AppetiteView(events, now, busy, edit, delete, meal, { meal = it }, reminders, Modifier.weight(1f))
             FoodTab.HISTORY -> FoodHistoryView(foods, busy, edit, delete, Modifier.weight(1f).imePadding())
         }
     }
@@ -76,6 +90,9 @@ internal fun FoodScreen(
             add = { opened = null; add(today, name) },
             edit = { opened = null; edit(it) },
             delete = { opened = null; delete(it) },
+            removeProduct = if (name in customFoods && foodProductKey(name) !in traces) {
+                { saveCustomFoods(customFoods - name); opened = null }
+            } else null,
             dismiss = { opened = null },
         )
     }
@@ -88,22 +105,37 @@ private fun ProductChecklist(
     busy: Boolean,
     open: (String) -> Unit,
     mark: (String) -> Unit,
+    saveProduct: (String) -> Unit,
     modifier: Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var triedOnly by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var showCategories by remember { mutableStateOf(false) }
     val searching = query.isNotBlank()
     val activeCategory = category?.takeIf { title -> !searching && checklist.categories.any { it.title == title } }
-    val visible = remember(checklist, activeCategory, query) {
+    val visible = remember(checklist, activeCategory, query, triedOnly) {
         checklist.categories.filter { activeCategory == null || it.title == activeCategory }.mapNotNull { group ->
             val found = if (!searching || matchesCatalogueQuery(group.title, query)) group.products
                 else group.products.filter { matchesCatalogueQuery(it, query) }
-            if (found.isEmpty()) null else group to found
+            val shown = if (triedOnly) found.filter { foodProductKey(it.name) in traces } else found
+            if (shown.isEmpty()) null else group to shown
         }
     }
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-        item(key = "search") { FoodCatalogueSearch(query, { query = it }, "Найти продукт") }
+        item(key = "search") {
+            FoodCatalogueSearch(query, { query = it }, "Найти продукт")
+            FilterChip(
+                selected = triedOnly, onClick = { triedOnly = !triedOnly },
+                label = { Text("Только отмеченные · ${checklist.overall.tried}") },
+            )
+            if (!searching || checklist.find(query) == null) {
+                OutlinedButton(onClick = { adding = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("＋ Добавить свой продукт")
+                }
+            }
+        }
         if (!searching) {
             item(key = "summary") { ChecklistSummary(checklist) }
             item(key = "filter") {
@@ -118,17 +150,79 @@ private fun ProductChecklist(
                 }
             }
         }
-        if (visible.isEmpty()) item { Text("Подходящих продуктов нет") }
+        if (visible.isEmpty()) item {
+            Text(if (triedOnly) "Нет отмеченных продуктов по этому фильтру." else "Такого продукта пока нет. Добавьте его в свой список.")
+        }
         visible.forEach { (group, shownProducts) ->
             item(key = "category:${group.title}") {
                 FoodProgressLine(group.title, checklist.progress(group.products))
             }
             items(shownProducts, key = { "product:${foodProductKey(it.name)}" }) { product ->
                 val trace = traces[foodProductKey(product.name)]
-                FoodChecklistRow(product, trace, busy, { open(product.name) }, mark = { mark(product.name) })
+                FoodChecklistRow(product, trace, busy, { open(product.name) },
+                    summary = if (trace == null && matchingProduct(product.name) == null) "В списке · проба ещё не записана" else null,
+                    mark = { mark(product.name) })
             }
         }
     }
+    if (adding) {
+        NewFoodDialog(
+            initial = query.trim(), checklist = checklist, busy = busy,
+            dismiss = { adding = false },
+            open = { adding = false; open(it) },
+            save = { name, record ->
+                saveProduct(name)
+                adding = false
+                category = null
+                triedOnly = false
+                query = name
+                if (record) mark(name)
+            },
+        )
+    }
+}
+
+@Composable
+private fun NewFoodDialog(
+    initial: String, checklist: FoodChecklist, busy: Boolean, dismiss: () -> Unit,
+    open: (String) -> Unit, save: (String, Boolean) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    var record by rememberSaveable { mutableStateOf(false) }
+    val trimmed = name.trim()
+    val existing = remember(checklist, trimmed) { checklist.find(trimmed) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Свой продукт") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(100) },
+                    label = { Text("Название продукта") }, placeholder = { Text("Например, кервель") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                if (existing != null) {
+                    Text("В списке уже есть «${existing.name}».")
+                } else {
+                    Text("Продукт появится в категории «Свои продукты». Галочка появится после записи пробы.")
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(record, role = Role.Checkbox) { record = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(record, onCheckedChange = null, modifier = Modifier.size(48.dp))
+                        Text("Сразу записать пробу")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && trimmed.isNotEmpty(),
+                onClick = { if (existing == null) save(trimmed, record) else open(existing.name) },
+            ) { Text(if (existing != null) "Открыть" else if (record) "Добавить и продолжить" else "Добавить") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable
@@ -300,6 +394,7 @@ private fun FoodProductDialog(
     add: () -> Unit,
     edit: (Event) -> Unit,
     delete: (Event) -> Unit,
+    removeProduct: (() -> Unit)?,
     dismiss: () -> Unit,
 ) {
     val days = trace?.individualDays(ZoneId.systemDefault()).orEmpty()
@@ -330,6 +425,9 @@ private fun FoodProductDialog(
                     }
                 }
                 if (trace == null && product.allergen == null) item { Text("Пока без записей") }
+                if (removeProduct != null) item {
+                    TextButton(onClick = removeProduct, enabled = !busy) { Text("Убрать из списка") }
+                }
                 items(trace?.events.orEmpty(), key = Event::id) { DiaryEntryCard(it, busy, edit, delete) }
             }
         },

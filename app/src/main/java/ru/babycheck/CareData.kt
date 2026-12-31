@@ -86,12 +86,15 @@ internal fun decodeCare(array: JSONArray): List<CareItem> {
             else requireNotNull(item.get("remindBeforeMinutes").toString().toIntOrNull())).also { record ->
             require(record.id.isNotBlank() && record.id.length <= 100 && ids.add(record.id))
             require(record.kind == CARE_VACCINE || !record.id.startsWith(VACCINE_ID_PREFIX))
+            require(record.kind == CARE_SKILL || !record.id.startsWith("skill-"))
+            require(record.kind == CARE_SIZE || !record.id.startsWith("size-"))
             require(record.kind == CARE_TOOTH || !record.id.startsWith(TOOTH_ID_PREFIX))
             require(record.title.isNotBlank() && record.title.length <= 500 && record.note.length <= 2000)
             require(record.day.length in listOf(0, 10) && record.time.length in listOf(0, 5))
             require(record.remindBeforeMinutes == null ||
                 (record.kind == CARE_APPOINTMENT && record.time.isNotEmpty() && record.remindBeforeMinutes in plannerLeadOptions))
             when (record.kind) {
+                CARE_SKILL, CARE_SIZE -> validateDevelopment(record)
                 CARE_QUESTION -> require(record.day.isEmpty() && record.time.isEmpty())
                 CARE_APPOINTMENT -> {
                     LocalDate.parse(record.day)

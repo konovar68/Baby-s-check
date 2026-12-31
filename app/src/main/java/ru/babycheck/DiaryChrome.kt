@@ -23,6 +23,8 @@ internal enum class DiaryScreen(val label: String, val glyph: DiaryGlyph, val ti
     PLANS("Планы", DiaryGlyph.CALENDAR, Peach),
     WELLBEING("Самочувствие", DiaryGlyph.HEART, Rose),
     MEDICAL("Медкарта", DiaryGlyph.BOOK, Sky),
+    SKILLS("Умелки", DiaryGlyph.SPARK, Butter),
+    SIZES("Размеры", DiaryGlyph.PROFILE, Rose),
     TEETH("Зубы", DiaryGlyph.TOOTH, Mint),
     FOOD("Прикорм", DiaryGlyph.FOOD, Butter),
     ADVICE("Советы", DiaryGlyph.SPARK, Sky),
@@ -113,7 +115,7 @@ private fun DiaryPage(
                     ChromeButton(DiaryGlyph.MENU, "Открыть меню", Lilac, openMenu)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Дневник малыша", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(androidx.compose.ui.res.stringResource(R.string.diary_launcher_name), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(screen.label, style = MaterialTheme.typography.headlineSmall)
                 }
                 if (openReminders != null) ChromeButton(DiaryGlyph.BELL, "Напоминания", Butter, openReminders, enabled = !busy)
@@ -142,7 +144,7 @@ private fun DiarySections(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DiarySticker(DiaryGlyph.SPARK, Lilac, Modifier.size(44.dp))
-            Text("Дневник малыша", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(androidx.compose.ui.res.stringResource(R.string.diary_launcher_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             if (close != null) ChromeButton(DiaryGlyph.CLOSE, "Закрыть меню", Lilac, close)
         }
         Surface(

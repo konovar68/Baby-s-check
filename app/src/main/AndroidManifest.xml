@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <application android:name=".DiaryApplication" android:label="Дневник малыша" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules" android:icon="@drawable/ic_baby" android:supportsRtl="true">
+    <application android:name=".DiaryApplication" android:label="@string/diary_launcher_name" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules" android:icon="@drawable/ic_baby" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
         <provider android:name=".MedicalCameraFileProvider" android:authorities="${applicationId}.medical-camera"
             android:exported="false" android:grantUriPermissions="true">
@@ -10,6 +10,10 @@
         <receiver android:name=".FeedingWidget" android:label="@string/widget_feeding" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/feeding_widget" />
+        </receiver>
+        <receiver android:name=".SleepTimerWidget" android:label="@string/widget_timer_title" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/sleep_timer_widget" />
         </receiver>
         <receiver android:name=".SleepWidget" android:label="@string/widget_sleep" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>

@@ -2,15 +2,18 @@
     <string name="widget_feeding">Кормление</string>
     <string name="widget_sleep">Сон</string>
     <string name="widget_feeding_desc">Таймер кормления грудью и быстрый ввод смеси или прикорма.</string>
-    <string name="widget_sleep_desc">Таймер сна и последняя запись сна.</string>
+    <string name="widget_sleep_desc">Сон 2×2. Таймер, последнее пробуждение и ручная запись.</string>
     <string name="widget_no_feedings">Кормлений пока нет</string>
     <string name="widget_no_sleep">Записей сна пока нет</string>
     <string name="widget_last_entry">%1$s · %2$s</string>
-    <string name="widget_woke_up">Проснулся · %1$s</string>
     <string name="widget_breast_side">Грудь · %1$s</string>
     <string name="widget_sleep_active">Ребёнок спит</string>
     <string name="widget_sleep_blocked">Идёт кормление</string>
     <string name="widget_feeding_blocked">Идёт таймер сна</string>
+    <string name="widget_start_short">Начать</string>
+    <string name="widget_stop_short">Стоп</string>
+    <string name="widget_open_short">Открыть</string>
+    <string name="widget_wake_time">Подъём · %1$s</string>
     <string name="widget_start_sleep">Начать сон</string>
     <string name="widget_stop">Завершить</string>
     <string name="widget_open">Открыть дневник</string>
@@ -20,4 +23,6 @@
     <string name="widget_formula">Смесь</string>
     <string name="widget_solids">Прикорм</string>
     <string name="widget_timer_error">Не удалось изменить таймер. Попробуйте ещё раз.</string>
+    <string name="widget_timer_title">Таймер сна</string>
+    <string name="widget_timer_description">Таймер 2×1. Одно нажатие запускает сон, следующее сохраняет запись в дневнике.</string>
 </resources>

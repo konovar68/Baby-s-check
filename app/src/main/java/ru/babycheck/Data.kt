@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
-val kinds = listOf("Сон", "Грудное кормление", "Смесь", "Подгузник", "Прикорм", "Купание", "Рост", "Вес") + wellbeingKinds
+val kinds = listOf("Сон", "Грудное кормление", "Смесь", "Подгузник", "Прикорм", WALK, "Купание", "Рост", "Вес") + wellbeingKinds
 @Entity(tableName = "events")
 data class Event(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
@@ -29,8 +29,10 @@ interface EventDao {
     suspend fun latestSleep(now: Long): Event?
     @Query("SELECT * FROM events WHERE kind = 'Сон' AND end > :since")
     suspend fun recentSleep(since: Long): List<Event>
-    @Query("SELECT * FROM events WHERE kind IN ('Грудное кормление', 'Смесь', 'Прикорм') AND COALESCE(end, start) <= :now ORDER BY start DESC, updated DESC LIMIT 1")
-    suspend fun latestFeeding(now: Long): Event?
+    @Query("SELECT * FROM events WHERE kind IN ('Грудное кормление', 'Смесь', 'Прикорм') AND COALESCE(end, start) <= :now ORDER BY start DESC, updated DESC, id LIMIT 16 OFFSET :offset")
+    suspend fun feedingPage(now: Long, offset: Int): List<Event>
+    @Query("SELECT * FROM events WHERE kind = 'Прикорм' AND start >= :from AND start <= :until")
+    suspend fun mealEntries(from: Long, until: Long): List<Event>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(event: Event)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun putTimer(event: Event)
     @Query("DELETE FROM events WHERE id = :id") suspend fun delete(id: String)
@@ -44,13 +46,17 @@ abstract class DiaryDb : RoomDatabase() {
     abstract fun medical(): MedicalDao
 }
 
-data class Profile(val name: String = "Малыш", val birthday: String = "")
+data class Profile(
+    val name: String = "Малыш", val birthday: String = "",
+    val growthSex: String = "", val avatar: String = "",
+)
 data class Transfer(
     val events: List<Event>,
     val profile: Profile,
     val care: List<CareItem> = emptyList(),
     val medicines: List<MedicineItem> = emptyList(),
     val medical: List<MedicalBackupRecord> = emptyList(),
+    val customFoods: List<String> = emptyList(),
 )
 data class ImportPlan(val added: List<Event>, val changed: List<Event>, val skipped: Int)
 fun planImport(existing: List<Event>, incoming: List<Event>, update: Boolean): ImportPlan {
@@ -62,10 +68,13 @@ fun planImport(existing: List<Event>, incoming: List<Event>, update: Boolean): I
 object TransferJson {
     fun encode(
         events: List<Event>, profile: Profile, care: List<CareItem> = emptyList(), medicines: List<MedicineItem> = emptyList(),
-        medical: List<MedicalBackupRecord> = emptyList(),
+        medical: List<MedicalBackupRecord> = emptyList(), customFoods: List<String> = emptyList(),
     ): String = JSONObject().apply {
         put("format", "baby-check"); put("version", 1)
-        put("profile", JSONObject().put("name", profile.name).put("birthday", profile.birthday))
+        put("profile", JSONObject().put("name", profile.name).put("birthday", profile.birthday).apply {
+            if (profile.growthSex.isNotEmpty()) put("growthSex", profile.growthSex)
+            if (profile.avatar.isNotEmpty()) put("avatar", profile.avatar)
+        })
         put("events", JSONArray().apply { events.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("kind", e.kind); put("start", e.start); put("end", e.end ?: JSONObject.NULL)
             put("detail", e.detail); put("value", e.value ?: JSONObject.NULL); put("note", e.note); put("updated", e.updated)
@@ -75,13 +84,20 @@ object TransferJson {
         if (care.isNotEmpty()) put("care", encodeCare(care))
         if (medicines.isNotEmpty()) put("medicines", encodeMedicines(medicines))
         if (medical.isNotEmpty()) put("medical", encodeMedicalRecords(medical))
+        if (customFoods.isNotEmpty()) put("customFoods", JSONArray(customFoods))
     }.toString(2)
     fun decode(text: String): Transfer = decode(JSONObject(text))
 
     internal fun decode(root: JSONObject): Transfer {
         require(root.getString("format") == "baby-check" && root.getInt("version") == 1) { "Неподдерживаемый формат файла" }
         val p = root.getJSONObject("profile")
-        val profile = Profile(p.getString("name"), p.getString("birthday"))
+        val profile = Profile(p.getString("name"), p.getString("birthday"), p.optString("growthSex", ""), p.optString("avatar", ""))
+        require(profile.growthSex in listOf("", "boy", "girl"))
+        if (profile.avatar.isNotEmpty()) {
+            require(profile.avatar.length <= 512_000 && validJpeg(java.util.Base64.getDecoder().decode(profile.avatar))) {
+                "Некорректное фото профиля"
+            }
+        }
         require(profile.name.length <= 100)
         if (profile.birthday.isNotBlank()) require(!LocalDate.parse(profile.birthday).isAfter(LocalDate.now())) { "Дата рождения в будущем" }
         val a = root.getJSONArray("events")
@@ -99,8 +115,9 @@ object TransferJson {
                 require(e.value == null || (e.value.isFinite() && e.value > 0))
                 require(e.detail.length <= 1000 && e.note.length <= 10000)
                 require(e.kind !in listOf("Рост", "Вес", "Смесь") || e.value != null) { "Не указано измерение" }
-                require(e.kind !in listOf("Сон", "Грудное кормление") || e.end != null) { "Не указано окончание" }
-                require(e.kind != "Прикорм" || e.detail.isNotBlank()) { "Не указан продукт" }
+                require(e.kind !in timedKinds || e.end != null) { "Не указано окончание" }
+                require(!e.refused || (e.value == null && e.foodObservation?.portion.isNullOrEmpty()))
+                require(e.kind != SOLIDS || e.refused || e.detail.isNotBlank()) { "Не указан продукт" }
                 require(e.kind != "Грудное кормление" || e.detail in listOf("Левая", "Правая"))
                 require(e.kind != DIAPER || e.detail in diaperTypes)
                 require(e.kind != TEMPERATURE || validTemperature(e.value)) { "Некорректная температура" }
@@ -113,6 +130,15 @@ object TransferJson {
         val care = if (root.has("care")) decodeCare(root.getJSONArray("care")) else emptyList()
         val medicines = if (root.has("medicines")) decodeMedicines(root.getJSONArray("medicines")) else emptyList()
         val medical = if (root.has("medical")) decodeMedicalRecords(root.getJSONArray("medical")) else emptyList()
-        return Transfer(events, profile, care, medicines, medical)
+        val customFoods = if (root.has("customFoods")) {
+            val names = root.getJSONArray("customFoods")
+            require(names.length() <= 100_000) { "Слишком много продуктов" }
+            customFoodNames(List(names.length()) { i ->
+                val name = names.get(i)
+                require(name is String && name.isNotBlank() && name.length <= 100) { "Некорректное название продукта" }
+                name
+            })
+        } else emptyList()
+        return Transfer(events, profile, care, medicines, medical, customFoods)
     }
 }

@@ -79,7 +79,7 @@ internal fun ReminderDialog(reminders: DiaryReminders, dismiss: () -> Unit) {
         title = { Text("Напоминания") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (kind in ReminderKind.entries) {
+                for (kind in ReminderKind.entries.filter { it.meal == null }) {
                     val reminder = config.daily.getValue(kind)
                     ReminderSwitch(if (kind == ReminderKind.SLEEP) "Сон по расписанию" else kind.title, reminder.enabled) { enabled ->
                         reminders.updateReminder(kind, reminder.copy(enabled = enabled))
@@ -94,7 +94,7 @@ internal fun ReminderDialog(reminders: DiaryReminders, dismiss: () -> Unit) {
                     reminders.updateWakeSettings(config.wake.copy(notify = enabled))
                     requestPermission(enabled)
                 }
-                Text("Ориентир строится по промежуткам между записанными снами за 14 дней. Напоминание ставится за 15 минут до него.", style = MaterialTheme.typography.bodySmall)
+                Text("Сравниваем одинаковые по счёту периоды бодрствования за 14 дней. Пока нет двух таких дней, используем общую медиану. Свой интервал имеет приоритет. Напоминание ставится за 15 минут до него.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(wakeMinutes, { wakeMinutes = it.filter(Char::isDigit).take(3) },
                     label = { Text("Свой интервал, мин") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
@@ -109,6 +109,26 @@ internal fun ReminderDialog(reminders: DiaryReminders, dismiss: () -> Unit) {
                             wakeMinutes = ""
                             reminders.updateWakeSettings(config.wake.copy(intervalMinutes = null))
                         }) { Text("По записям") }
+                }
+                HorizontalDivider()
+                Text("Прикорм", style = MaterialTheme.typography.titleLarge)
+                Text("Выберите время еды для каждого приёма. Пропустим сигнал, если идёт таймер сна или попытка уже записана. Время можно менять по наблюдениям за аппетитом.", style = MaterialTheme.typography.bodySmall)
+                for (kind in ReminderKind.entries.filter { it.meal != null }) {
+                    val reminder = config.daily.getValue(kind)
+                    ReminderSwitch(kind.title, reminder.enabled) { enabled ->
+                        reminders.updateReminder(kind, reminder.copy(enabled = enabled))
+                        requestPermission(enabled)
+                    }
+                    if (reminder.enabled) {
+                        TextButton(onClick = {
+                            selectTime(reminder.time) { reminders.updateReminder(kind, reminder.copy(time = it)) }
+                        }) { Text("Ежедневно в ${reminder.time.format(reminderTime)}") }
+                        ReminderSwitch("За 30 минут", reminder.early) {
+                            reminders.updateReminder(kind, reminder.copy(early = it))
+                        }
+                        Text(if (reminder.early) "Сигнал в ${reminder.time.minusMinutes(30).format(reminderTime)}"
+                            else "Сигнал в момент приёма пищи", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (!canNotify && (config.daily.values.any { it.enabled } || config.wake.notify)) {
                     Text("Включите уведомления в настройках Android.", style = MaterialTheme.typography.bodySmall)

@@ -60,7 +60,7 @@ object TransferCsv {
         fun details(event: Event): String {
             val observation = event.foodObservation
             return listOf(
-                event.detail, event.dose, observation?.ingredients.orEmpty().joinToString(", "),
+                event.detail, event.dose, observation?.mealSummary.orEmpty(), observation?.ingredients.orEmpty().joinToString(", "),
                 observation?.portion.orEmpty(), if (observation?.reaction == true) "Отмечена реакция" else "",
             ).filter(String::isNotBlank).joinToString(" · ")
         }

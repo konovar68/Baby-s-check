@@ -99,6 +99,7 @@ private class ReportPages(private val document: PdfDocument) {
             val details = listOfNotNull(
                 stamp(event.start, report),
                 event.kind,
+                event.foodObservation?.mealSummary?.takeIf(String::isNotBlank),
                 event.detail.takeIf(String::isNotBlank),
                 event.value?.let { "${decimal(it)} ${if (event.kind == FORMULA) "мл" else "г"}" },
                 event.end?.takeIf { event.kind == BREASTFEEDING }?.let { diaryDuration(it - event.start) },

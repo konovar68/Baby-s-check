@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
 
 internal enum class DiaryGlyph {
-    MENU, CLOSE, PROFILE, CHEVRON, SUN, BOOK, CHART, CALENDAR, HEART, FOOD, SPARK, ARCHIVE, MOON, BOTTLE, DIAPER, BELL, TOOTH
+    MENU, CLOSE, PROFILE, CHEVRON, SUN, BOOK, CHART, CALENDAR, HEART, FOOD, SPARK, ARCHIVE, MOON, BOTTLE, DIAPER, BELL, TOOTH, WALK
 }
 
 @Composable
@@ -32,6 +32,21 @@ internal fun DiaryIcon(glyph: DiaryGlyph, color: Color, modifier: Modifier = Mod
             fun outline(block: Path.() -> Unit) = drawPath(Path().apply(block), color, style = stroke)
 
             when (glyph) {
+                DiaryGlyph.WALK -> {
+                    ring(7f, 16.5f, 2.5f)
+                    ring(17f, 16.5f, 2.5f)
+                    outline {
+                        moveTo(2f, 5f)
+                        lineTo(5f, 5f)
+                        lineTo(7f, 14f)
+                        lineTo(17f, 14f)
+                        quadraticTo(21f, 14f, 21f, 9f)
+                        lineTo(6f, 9f)
+                        moveTo(21f, 9f)
+                        quadraticTo(21f, 3f, 14f, 3f)
+                        lineTo(14f, 9f)
+                    }
+                }
                 DiaryGlyph.MENU -> {
                     line(4f, 6f, 20f, 6f)
                     line(4f, 12f, 17f, 12f)

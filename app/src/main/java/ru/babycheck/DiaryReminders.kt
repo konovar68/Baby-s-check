@@ -28,6 +28,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+internal const val MEAL_EXTRA = "ru.babycheck.MEAL"
 internal const val CHANNEL_ID = "care-reminders"
 private const val ALARM_ACTION = "ru.babycheck.reminders.ALARM"
 private const val SNOOZE_ACTION = "ru.babycheck.reminders.SNOOZE"
@@ -51,7 +52,8 @@ internal class DiaryReminders(private val context: Context) {
 
     private fun readSettings() = ReminderSettings(
         daily = ReminderKind.entries.associateWith { kind ->
-            DailyReminder(prefs.getBoolean("${kind.name}.enabled", false), readTime("${kind.name}.time", kind.defaultTime))
+            DailyReminder(prefs.getBoolean("${kind.name}.enabled", false), readTime("${kind.name}.time", kind.defaultTime),
+                kind.meal != null && prefs.getBoolean("${kind.name}.early", true))
         },
         quiet = QuietHours(
             enabled = prefs.getBoolean("quiet.enabled", false),
@@ -78,6 +80,7 @@ internal class DiaryReminders(private val context: Context) {
         prefs.edit()
             .putBoolean("${kind.name}.enabled", reminder.enabled)
             .putInt("${kind.name}.time", reminder.time.toSecondOfDay() / 60)
+            .putBoolean("${kind.name}.early", reminder.early)
             .remove("${kind.name}.snooze")
             .setDailyDue(kind, reminder, now)
             .apply()
@@ -107,6 +110,8 @@ internal class DiaryReminders(private val context: Context) {
         worker.launch { refreshWakeAlarm() }
     }
 
+    fun rescheduleWake() { worker.launch { refreshWakeAlarm() } }
+
     suspend fun refreshWakeAlarm(deliver: Boolean = false) {
         try {
             wakeMutex.withLock {
@@ -118,12 +123,12 @@ internal class DiaryReminders(private val context: Context) {
                 alarms.cancel(pending)
                 if (!config.wake.notify) return@withLock
                 val store = context.diaryStore
-                val events = store.db.events().recentSleep(System.currentTimeMillis() - wakeLookbackMs)
+                val events = store.db.events().recentSleep(wakeHistoryStart(System.currentTimeMillis(), ZoneId.systemDefault()))
                 if (config.wake != current.value.wake || config.quiet != current.value.quiet) return@withLock
                 val now = System.currentTimeMillis()
                 val sleeping = store.timer.value?.kind == SLEEP
                 if (sleeping) notifications.cancel(49)
-                val prediction = predictWake(events, now, sleeping, config.wake)
+                val prediction = predictWake(events, now, sleeping, config.wake, bounds = store::dayBounds)
                 val wake = prediction.wake ?: return@withLock
                 if (prefs.getLong("wake.last-notified", Long.MIN_VALUE) == wake) return@withLock
                 val at = wakeAlarmTime(prediction, now, ZoneId.systemDefault(), config.quiet) ?: return@withLock
@@ -154,14 +159,14 @@ internal class DiaryReminders(private val context: Context) {
     private fun SharedPreferences.Editor.setDailyDue(kind: ReminderKind, reminder: DailyReminder, now: Instant): SharedPreferences.Editor {
         val key = "${kind.name}.due"
         return if (reminder.enabled) {
-            val next = nextDailyReminder(reminder.time, now, ZoneId.systemDefault())
+            val next = reminder.nextNotice(now, ZoneId.systemDefault())
             putLong(key, next.toEpochMilli())
         } else {
             remove(key)
         }
     }
 
-    internal fun onAlarm(kind: ReminderKind) {
+    internal fun onAlarm(kind: ReminderKind): Instant? {
         val now = Instant.now()
         val daily = due(kind, "due")
         val snoozed = due(kind, "snooze")
@@ -170,14 +175,32 @@ internal class DiaryReminders(private val context: Context) {
         val reminder = current.value.daily.getValue(kind)
         if (!reminder.enabled || wake == null || wake > now) {
             arm(kind, now)
-            return
+            return null
         }
         val update = prefs.edit()
         if (daily != null && daily <= now) update.setDailyDue(kind, reminder, now)
         if (snoozed != null && snoozed <= now) update.remove("${kind.name}.snooze")
         update.apply()
         arm(kind, now)
+        if (kind.meal != null) return daily?.plusSeconds(reminder.leadSeconds)
         showNotification(kind)
+        return null
+    }
+
+    suspend fun deliverMeal(kind: ReminderKind, target: Instant) {
+        val meal = kind.meal ?: return
+        val zone = ZoneId.systemDefault()
+        val dayStart = target.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val store = context.diaryStore
+        val events = store.db.events().mealEntries(dayStart, System.currentTimeMillis())
+        val now = Instant.now()
+        if (!current.value.daily.getValue(kind).enabled || current.value.quiet.endOfQuietPeriod(now, zone) != null) return
+        if (!shouldNotifyMeal(meal, target, now, zone, store.timer.value?.kind == SLEEP, events)) return
+        val time = target.atZone(zone).toLocalTime().withSecond(0).withNano(0)
+        val remaining = (target.epochSecond - now.epochSecond + 59) / 60
+        val message = if (remaining > 0) "Через $remaining мин, в $time. Можно подготовиться."
+            else "По плану в $time. Предложите еду, если малыш готов."
+        showNotification(kind, message)
     }
 
     internal fun snooze(kind: ReminderKind) {
@@ -227,22 +250,25 @@ internal class DiaryReminders(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun showNotification(kind: ReminderKind) {
+    private fun showNotification(kind: ReminderKind, message: String = "Откройте дневник, чтобы добавить запись.") {
         ensureChannel()
         if (!canNotify()) return
         val openDiary = Intent(context, MainActivity::class.java).setAction(WIDGET_OPEN_ACTION)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val content = PendingIntent.getActivity(context, 0, openDiary, PendingIntent.FLAG_IMMUTABLE)
+        kind.meal?.let { openDiary.putExtra(WIDGET_KIND_EXTRA, SOLIDS).putExtra(MEAL_EXTRA, it.name) }
+        val content = PendingIntent.getActivity(context, notificationId(kind), openDiary,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(kind.title)
-            .setContentText("Откройте дневник, чтобы добавить запись.")
+            .setContentText(message)
             .setContentIntent(content)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
-            .addAction(Notification.Action.Builder(null, "Отложить на $SNOOZE_MINUTES мин", receiverIntent(kind, SNOOZE_ACTION)).build())
-            .build()
-        notifications.notify(notificationId(kind), notification)
+        if (kind.meal == null) {
+            notification.addAction(Notification.Action.Builder(null, "Отложить на $SNOOZE_MINUTES мин", receiverIntent(kind, SNOOZE_ACTION)).build())
+        } else notification.setTimeoutAfter(60 * 60_000L)
+        notifications.notify(notificationId(kind), notification.build())
     }
 
     private fun notificationId(kind: ReminderKind) = 40 + kind.ordinal
@@ -275,7 +301,21 @@ class ReminderReceiver : BroadcastReceiver() {
             }
             ALARM_ACTION, SNOOZE_ACTION -> {
                 val kind = ReminderKind.entries.firstOrNull { it.name == intent.getStringExtra(KIND_EXTRA) } ?: return
-                if (intent.action == ALARM_ACTION) reminders.onAlarm(kind) else reminders.snooze(kind)
+                if (intent.action == SNOOZE_ACTION) {
+                    if (kind.meal == null) reminders.snooze(kind)
+                    return
+                }
+                val target = reminders.onAlarm(kind) ?: return
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        reminders.deliverMeal(kind, target)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        Log.w("DiaryReminders", "Could not check meal reminder")
+                    } finally { pending.finish() }
+                }
             }
         }
     }
